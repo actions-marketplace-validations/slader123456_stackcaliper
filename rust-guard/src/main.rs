@@ -1,13 +1,100 @@
 use std::env;
 use std::fs;
-use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::io::{self, IsTerminal, Write};
+use std::path::{Component, Path, PathBuf};
 use std::process;
 
 use stackcaliper_guard::{
     compute_risk_summary, finding_points, findings_to_json, findings_to_markdown, findings_to_sarif,
     scan_repository, SCRIPT_VERSION,
 };
+
+fn sanitize_log_field(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        let code = ch as u32;
+        if ch == '\n' {
+            out.push_str("\\n");
+        } else if ch == '\r' {
+            out.push_str("\\r");
+        } else if code < 0x20 || code == 0x7F {
+            out.push_str(&format!("\\x{code:02x}"));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn escape_gha_property(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        let code = ch as u32;
+        match ch {
+            '%' => out.push_str("%25"),
+            '\r' => out.push_str("%0D"),
+            '\n' => out.push_str("%0A"),
+            ':' => out.push_str("%3A"),
+            ',' => out.push_str("%2C"),
+            _ if code < 0x20 || code == 0x7F => out.push_str(&format!("%{code:02X}")),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn escape_gha_data(text: &str) -> String {
+    text.replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+}
+
+fn clean_gh_output_value(val: &str) -> String {
+    val.chars()
+        .filter(|c| !matches!(*c, '\r' | '\n' | '\0'))
+        .collect()
+}
+
+fn write_summary_markdown_safe(md_path: &Path, md: &str) -> io::Result<()> {
+    let raw = md_path.to_string_lossy();
+    if raw.chars().any(|c| matches!(c, '\0' | '\r' | '\n')) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid control character in --summary-markdown path",
+        ));
+    }
+    let mut cur = PathBuf::new();
+    for comp in md_path.components() {
+        cur.push(comp.as_os_str());
+        if matches!(comp, Component::Normal(_)) {
+            if let Ok(meta) = fs::symlink_metadata(&cur) {
+                if meta.file_type().is_symlink() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("Refusing to follow symbolic link for --summary-markdown: {}", cur.display()),
+                    ));
+                }
+            }
+        }
+    }
+    if fs::read_to_string(md_path).ok().as_deref() == Some(md) {
+        return Ok(());
+    }
+    if let Some(parent) = md_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0o400000); // O_NOFOLLOW on Linux (checked via symlink_metadata above too)
+    }
+    let mut fh = opts.open(md_path)?;
+    fh.write_all(md.as_bytes())
+}
 
 fn print_help() {
     println!(
@@ -89,24 +176,15 @@ fn main() {
 
     if let Some(md_path) = summary_md {
         let md = findings_to_markdown(&findings);
-        let unchanged = fs::read_to_string(&md_path).ok().as_deref() == Some(md.as_str());
-        if !unchanged {
-            if let Some(parent) = md_path.parent() {
-                if !parent.as_os_str().is_empty() {
-                    let _ = fs::create_dir_all(parent);
-                }
-            }
-            if let Err(err) = fs::write(&md_path, md) {
-                eprintln!("[ERROR] Failed writing Markdown summary to {}: {err}", md_path.display());
-                process::exit(2);
-            }
+        if let Err(err) = write_summary_markdown_safe(&md_path, &md) {
+            eprintln!("[ERROR] Failed writing Markdown summary to {}: {err}", md_path.display());
+            process::exit(2);
         }
     }
 
     let summary = compute_risk_summary(&findings);
     if let Ok(gh_out) = env::var("GITHUB_OUTPUT") {
         if !gh_out.trim().is_empty() {
-            use std::io::Write;
             if let Ok(mut fh) = fs::OpenOptions::new().create(true).append(true).open(&gh_out) {
                 let _ = write!(
                     fh,
@@ -114,8 +192,8 @@ fn main() {
                     summary.count,
                     summary.risk_score,
                     summary.raw_score,
-                    summary.risk_grade,
-                    summary.remediation_sla,
+                    clean_gh_output_value(summary.risk_grade),
+                    clean_gh_output_value(summary.remediation_sla),
                     summary.active_rules_checked
                 );
             }
@@ -151,22 +229,20 @@ fn main() {
                         "{col}[{} +{}pts]{c_rst} {}:{} ({}) {} | Fix: {}",
                         f.level.to_ascii_uppercase(),
                         pts,
-                        f.file_path,
+                        sanitize_log_field(&f.file_path),
                         f.line,
-                        f.rule_id,
-                        f.message,
-                        f.remediation
+                        sanitize_log_field(&f.rule_id),
+                        sanitize_log_field(&f.message),
+                        sanitize_log_field(&f.remediation)
                     );
                     if in_gha {
                         let kind = if f.level == "error" { "error" } else { "warning" };
                         println!(
-                            "::{kind} file={},line={},title={} (+{}pts)::{} | Fix: {}",
-                            f.file_path,
+                            "::{kind} file={},line={},title={}::{}",
+                            escape_gha_property(&f.file_path),
                             f.line.max(1),
-                            f.rule_id,
-                            pts,
-                            f.message.replace('\n', " "),
-                            f.remediation.replace('\n', " ")
+                            escape_gha_property(&format!("{} (+{}pts)", f.rule_id, pts)),
+                            escape_gha_data(&format!("{} | Fix: {}", f.message, f.remediation))
                         );
                     }
                 }

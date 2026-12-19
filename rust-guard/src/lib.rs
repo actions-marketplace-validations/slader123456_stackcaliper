@@ -1,6 +1,6 @@
 //! StackCaliper zero-dependency static repository scanner for PR gates and local CLI checks.
 //!
-//! SCRIPT_VERSION = "1.18.0"
+//! SCRIPT_VERSION = "1.21.0"
 //! ROOT_CAUSE_HISTORY:
 //! - RCH-RUST-GUARD-001: Python-only scanner required Python 3.11+ inside every target CI runner.
 //!   Invariant: Compile a self-contained std-only Rust binary implementing full parity across SC-* rules and SARIF 2.1.0.
@@ -16,14 +16,16 @@
 //!   Invariant: Emit identical status badges, [!TIP]/[!WARNING]/[!CAUTION] callouts, breakdown tables, and diff remediation blocks cleanly.
 //! - RCH-RUST-GUARD-007: SC-PY-001 false-positived on gitpython==3.1.43 and python:3.12-alpine3.9, single-file non-workflow YAMLs disabled SC-IAC-*, node: checks lacked digit boundaries, and remediation text named an internal vendor.
 //!   Invariant: Mirror Python scanner.py SC-PY-001/SC-NODE-001 anchors, single-file workflow YAML detection, requirements-prod.txt, and Worker secret bindings text in 1:1 parity.
+//! - RCH-RUST-GUARD-008: GitHub Code Scanning (CWE-674, CWE-636, CWE-693, CWE-184, CWE-116) flagged recursive symlink traversal, unbounded JSON nesting, fail-open file reads/non-UTF-8 skipping, unconditional path exclusions, missing .env*/.dev.vars* coverage, unquoted YAML '#' splitting, fail-open .git/index parsing, and unencoded SARIF URIs.
+//!   Invariant: Match Python scanner.py 1:1 with iterative depth-64 symlink-skipping walking, MAX_JSON_DEPTH=64, fail-closed fs::read + lossy UTF-8 scanning, zero self/project-dir skips (split PEM marker), .env*/.dev.vars*/IaC/shell SC-SEC-001 + SC-CRED-*, quote/block-scalar YAML comment stripping, fail-closed DIRC/worktree/subdir index parsing, sanitized Markdown paths, and RFC 3986 percent-encoded SARIF artifactLocation.uri.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-pub const SCRIPT_VERSION: &str = "1.19.0";
+pub const SCRIPT_VERSION: &str = "1.21.0";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuardFinding {
@@ -122,16 +124,139 @@ const CANONICAL_CATEGORIES: &[&str] = &[
     "secrets_credentials",
 ];
 
-fn is_self_guard_file(rel: &str) -> bool {
-    matches!(
-        rel,
-        "src/stackcaliper/guard/scanner.py"
-            | "src/stackcaliper/guard/rule_compiler.py"
-            | "src/stackcaliper/guard/generated_rules.json"
-            | "rust-guard/src/lib.rs"
-            | "rust-guard/src/generated_rules.rs"
-            | "edge/generated_snapshot.mjs"
-    )
+const MAX_SCAN_DEPTH: usize = 64;
+const MAX_JSON_DEPTH: usize = 64;
+
+fn is_dot_env_or_vars_file(fname: &str) -> bool {
+    fname == ".env"
+        || fname.starts_with(".env.")
+        || fname.ends_with(".env")
+        || fname == ".dev.vars"
+        || fname.starts_with(".dev.vars.")
+}
+
+fn is_scannable_file(path: &Path, is_workflow_target: bool) -> bool {
+    rule_matches_file_scope(path, is_workflow_target, "any_code_and_config")
+}
+
+fn read_scannable_text(path: &Path) -> io::Result<String> {
+    let bytes = fs::read(path)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn strip_workflow_yaml_comment(
+    line: &str,
+    block_indent: Option<usize>,
+) -> (&str, Option<usize>) {
+    let mut cur_block = block_indent;
+    if let Some(parent_indent) = cur_block {
+        if line.trim().is_empty() {
+            return (line, Some(parent_indent));
+        }
+        let indent = line.bytes().take_while(|b| *b == b' ').count();
+        if indent > parent_indent {
+            return (line, Some(parent_indent));
+        }
+        cur_block = None;
+    }
+
+    let bytes = line.as_bytes();
+    let mut in_sq = false;
+    let mut in_dq = false;
+    let mut esc = false;
+    let mut cut = bytes.len();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_sq {
+            if b == b'\'' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                    i += 2;
+                    continue;
+                }
+                in_sq = false;
+            }
+        } else if in_dq {
+            if esc {
+                esc = false;
+            } else if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_dq = false;
+            }
+        } else if b == b'\'' {
+            in_sq = true;
+        } else if b == b'"' {
+            in_dq = true;
+        } else if b == b'#' && (i == 0 || bytes[i - 1].is_ascii_whitespace()) {
+            cut = i;
+            break;
+        }
+        i += 1;
+    }
+    let code = &line[..cut];
+    let trimmed = code.trim();
+    if is_yaml_block_scalar_header(trimmed) {
+        let lead = line.bytes().take_while(|b| *b == b' ').count();
+        return (code, Some(lead));
+    }
+    let _ = cur_block;
+    (code, None)
+}
+
+fn is_yaml_block_scalar_header(trimmed: &str) -> bool {
+    let b = trimmed.as_bytes();
+    if b.is_empty() {
+        return false;
+    }
+    let mut end = b.len();
+    if matches!(b[end - 1], b'1'..=b'9') {
+        end -= 1;
+    }
+    if end > 0 && matches!(b[end - 1], b'+' | b'-') {
+        end -= 1;
+    }
+    if end == 0 || !matches!(b[end - 1], b'|' | b'>') {
+        return false;
+    }
+    let before = &trimmed[..end - 1];
+    before == ":"
+        || before.ends_with(':')
+        || before.ends_with(": ")
+        || before.ends_with(":\t")
+        || before == "-"
+        || before.ends_with("- ")
+        || before.ends_with("-\t")
+        || (before.ends_with(' ')
+            && before.trim_end().ends_with([':', '-']))
+}
+
+fn encode_sarif_uri(file_path: &str) -> String {
+    let mut out = String::with_capacity(file_path.len());
+    for &b in file_path.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn sanitize_md_cell(text: &str) -> String {
+    text.replace('|', "\\|")
+        .replace('`', "'")
+        .replace(['\r', '\n'], " ")
+}
+
+fn rel_path_to_posix(rel_path: &Path) -> String {
+    let mut parts = Vec::new();
+    for comp in rel_path.components() {
+        if let Component::Normal(s) = comp {
+            parts.push(s.to_string_lossy().into_owned());
+        }
+    }
+    parts.join("/")
 }
 
 pub fn finding_points(level: &str) -> u32 {
@@ -213,10 +338,11 @@ fn rule_matches_file_scope(path: &Path, is_workflow_target: bool, scope: &str) -
         ext.as_str(),
         "py" | "js" | "mjs" | "ts" | "tsx" | "jsx" | "rs" | "go" | "rb" | "php" | "java" | "kt" | "cs" | "sh" | "bash" | "zsh"
     );
-    let is_env = matches!(
-        fname,
-        ".env" | ".env.example" | ".nvmrc" | ".python-version" | ".node-version" | ".ruby-version" | ".tool-versions"
-    );
+    let is_env = is_dot_env_or_vars_file(fname)
+        || matches!(
+            fname,
+            ".nvmrc" | ".python-version" | ".node-version" | ".ruby-version" | ".tool-versions"
+        );
     match scope {
         "manifest" => is_manifest,
         "dockerfile" => is_dockerfile,
@@ -281,10 +407,11 @@ fn has_secret_prefix_match(line: &str, needle: &str, min_tail: usize) -> bool {
 fn run_compiled_rules_on_file(
     path: &Path,
     rel: &str,
+    text: &str,
     is_workflow_target: bool,
     findings: &mut Vec<GuardFinding>,
 ) {
-    if is_self_guard_file(rel) || GENERATED_RULES.is_empty() {
+    if GENERATED_RULES.is_empty() {
         return;
     }
     let active_rules: Vec<&CompiledRule> = GENERATED_RULES
@@ -294,27 +421,27 @@ fn run_compiled_rules_on_file(
     if active_rules.is_empty() {
         return;
     }
-    let text = match fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(_) => return,
-    };
+    let mut block_indent: Option<usize> = None;
     for (idx, raw_line) in text.lines().enumerate() {
-        let trimmed = raw_line.trim_start();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
-            continue;
-        }
         let code_line = if is_workflow_target {
-            raw_line.split(" #").next().unwrap_or(raw_line)
+            let (c, next_b) = strip_workflow_yaml_comment(raw_line, block_indent);
+            block_indent = next_b;
+            c
         } else {
+            let trimmed = raw_line.trim_start();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
+                continue;
+            }
             raw_line
         };
         let lower_line = code_line.to_ascii_lowercase();
+        let code_has_text = !code_line.trim().is_empty();
         let lineno = idx + 1;
         for rule in &active_rules {
             let matched = if rule.match_kind == "secret_prefix" {
-                has_secret_prefix_match(code_line, rule.needle, rule.min_tail)
+                has_secret_prefix_match(raw_line, rule.needle, rule.min_tail)
             } else {
-                lower_line.contains(rule.needle)
+                code_has_text && lower_line.contains(rule.needle)
             };
             if matched {
                 findings.push(GuardFinding {
@@ -344,7 +471,6 @@ const SKIP_DIRS: &[&str] = &[
     "dist",
     "target",
     ".wrangler",
-    "state",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -470,6 +596,7 @@ struct JsonParser<'a> {
     bytes: &'a [u8],
     pos: usize,
     line: usize,
+    depth: usize,
 }
 
 impl<'a> JsonParser<'a> {
@@ -478,6 +605,7 @@ impl<'a> JsonParser<'a> {
             bytes: src.as_bytes(),
             pos: 0,
             line: 1,
+            depth: 0,
         }
     }
 
@@ -681,11 +809,19 @@ impl<'a> JsonParser<'a> {
     }
 
     fn parse_arr(&mut self) -> Result<JsonVal, JsonErr> {
+        if self.depth >= MAX_JSON_DEPTH {
+            return Err(JsonErr {
+                line: self.line,
+                msg: "JSON nesting depth exceeds limit".to_string(),
+            });
+        }
+        self.depth += 1;
         self.pos += 1;
         let mut items = Vec::new();
         self.skip_ws();
         if self.pos < self.bytes.len() && self.bytes[self.pos] == b']' {
             self.pos += 1;
+            self.depth -= 1;
             return Ok(JsonVal::Arr(items));
         }
         loop {
@@ -701,6 +837,7 @@ impl<'a> JsonParser<'a> {
                 b',' => self.pos += 1,
                 b']' => {
                     self.pos += 1;
+                    self.depth -= 1;
                     return Ok(JsonVal::Arr(items));
                 }
                 _ => {
@@ -714,11 +851,19 @@ impl<'a> JsonParser<'a> {
     }
 
     fn parse_obj(&mut self) -> Result<JsonVal, JsonErr> {
+        if self.depth >= MAX_JSON_DEPTH {
+            return Err(JsonErr {
+                line: self.line,
+                msg: "JSON nesting depth exceeds limit".to_string(),
+            });
+        }
+        self.depth += 1;
         self.pos += 1;
         let mut map = BTreeMap::new();
         self.skip_ws();
         if self.pos < self.bytes.len() && self.bytes[self.pos] == b'}' {
             self.pos += 1;
+            self.depth -= 1;
             return Ok(JsonVal::Obj(map));
         }
         loop {
@@ -751,6 +896,7 @@ impl<'a> JsonParser<'a> {
                 b',' => self.pos += 1,
                 b'}' => {
                     self.pos += 1;
+                    self.depth -= 1;
                     return Ok(JsonVal::Obj(map));
                 }
                 _ => {
@@ -764,7 +910,12 @@ impl<'a> JsonParser<'a> {
     }
 }
 
-fn check_wrangler_file(path: &Path, rel: &str, findings: &mut Vec<GuardFinding>) {
+fn check_wrangler_file(
+    path: &Path,
+    rel: &str,
+    raw_bytes: &[u8],
+    findings: &mut Vec<GuardFinding>,
+) {
     let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
     if fname == "wrangler.toml" {
         findings.push(GuardFinding {
@@ -781,9 +932,20 @@ fn check_wrangler_file(path: &Path, rel: &str, findings: &mut Vec<GuardFinding>)
     if fname != "wrangler.jsonc" && fname != "wrangler.json" {
         return;
     }
-    let raw = match fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(_) => return,
+    let raw = match std::str::from_utf8(raw_bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) => {
+            findings.push(GuardFinding {
+                rule_id: "SC-CF-002".to_string(),
+                level: "error".to_string(),
+                file_path: rel.to_string(),
+                line: 1,
+                message: format!("Invalid UTF-8 encoding in wrangler config {fname}."),
+                remediation: "Re-encode wrangler configuration as valid UTF-8 JSON/JSONC.".to_string(),
+                estimated_monthly_savings_usd: None,
+            });
+            return;
+        }
     };
     let clean = if fname.ends_with(".jsonc") {
         strip_jsonc_comments(&raw)
@@ -1046,15 +1208,14 @@ fn has_live_secret_pattern(line: &str) -> bool {
             return true;
         }
     }
-    let pem_marker = *b"BEGIN RSA PRIVATE";
-    bytes.windows(pem_marker.len()).any(|w| w == pem_marker)
+    const PEM_A: &[u8] = b"BEGIN RSA ";
+    const PEM_B: &[u8] = b"PRIVATE";
+    bytes
+        .windows(PEM_A.len() + PEM_B.len())
+        .any(|w| &w[..PEM_A.len()] == PEM_A && &w[PEM_A.len()..] == PEM_B)
 }
 
-fn check_workflow_file(path: &Path, rel: &str, findings: &mut Vec<GuardFinding>) {
-    let text = match fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(_) => return,
-    };
+fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) {
     let legacy_runners = ["ubuntu-18.04", "ubuntu-20.04", "macos-12"];
     let legacy_actions = [
         ["actions/checkout", "@v1"].concat(),
@@ -1090,13 +1251,25 @@ fn check_workflow_file(path: &Path, rel: &str, findings: &mut Vec<GuardFinding>)
         ["5a3ec84e", "ff668545956fd18022155c47e93e2684"].concat(),
     ];
 
+    let mut block_indent: Option<usize> = None;
     for (idx, line) in text.lines().enumerate() {
         let lineno = idx + 1;
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('#') {
+        let (code_part, next_block) = strip_workflow_yaml_comment(line, block_indent);
+        block_indent = next_block;
+        if has_live_secret_pattern(line) {
+            findings.push(GuardFinding {
+                rule_id: "SC-SEC-001".to_string(),
+                level: "error".to_string(),
+                file_path: rel.to_string(),
+                line: lineno,
+                message: "Hardcoded credential pattern detected in workflow file.".to_string(),
+                remediation: "Move secrets into GitHub Repository Secrets and reference via ${{ secrets.* }}.".to_string(),
+                estimated_monthly_savings_usd: None,
+            });
+        }
+        if code_part.trim().is_empty() {
             continue;
         }
-        let code_part = line.split(" #").next().unwrap_or(line);
         if legacy_runners.iter().any(|r| code_part.contains(r)) {
             findings.push(GuardFinding {
                 rule_id: "SC-CI-001".to_string(),
@@ -1151,29 +1324,16 @@ fn check_workflow_file(path: &Path, rel: &str, findings: &mut Vec<GuardFinding>)
                 estimated_monthly_savings_usd: None,
             });
         }
-        if has_live_secret_pattern(code_part) {
-            findings.push(GuardFinding {
-                rule_id: "SC-SEC-001".to_string(),
-                level: "error".to_string(),
-                file_path: rel.to_string(),
-                line: lineno,
-                message: "Hardcoded credential pattern detected in workflow file.".to_string(),
-                remediation: "Move secrets into GitHub Repository Secrets and reference via ${{ secrets.* }}.".to_string(),
-                estimated_monthly_savings_usd: None,
-            });
-        }
     }
 }
 
-fn check_manifest_or_code_file(path: &Path, rel: &str, findings: &mut Vec<GuardFinding>) {
-    if is_self_guard_file(rel) {
-        return;
-    }
+fn check_manifest_or_code_file(path: &Path, rel: &str, text: &str, findings: &mut Vec<GuardFinding>) {
     let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    let text = match fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(_) => return,
-    };
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
 
     let legacy_mor_pkg = ["lemon", "squeezy"].concat();
     let legacy_mor_host = ["api.", "lemonsqueezy.com"].concat();
@@ -1316,12 +1476,46 @@ fn check_manifest_or_code_file(path: &Path, rel: &str, findings: &mut Vec<GuardF
         return;
     }
 
-    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-    if matches!(ext, "py" | "js" | "mjs" | "ts" | "tsx" | "jsx" | "rs" | "go") {
+    let is_config_sec_target = is_dot_env_or_vars_file(fname)
+        || fname.starts_with("Dockerfile.")
+        || matches!(ext.as_str(), "dockerfile" | "tf" | "tfvars" | "hcl" | "yml" | "yaml");
+    let is_shell_sec_target = matches!(ext.as_str(), "sh" | "bash" | "zsh");
+
+    if is_config_sec_target {
+        for (idx, line) in text.lines().enumerate() {
+            if has_live_secret_pattern(line) {
+                findings.push(GuardFinding {
+                    rule_id: "SC-SEC-001".to_string(),
+                    level: "error".to_string(),
+                    file_path: rel.to_string(),
+                    line: idx + 1,
+                    message: "Hardcoded credential pattern detected in manifest.".to_string(),
+                    remediation: "Remove secret from committed file and rotate immediately.".to_string(),
+                    estimated_monthly_savings_usd: None,
+                });
+            }
+        }
+        return;
+    }
+
+    if matches!(ext.as_str(), "py" | "js" | "mjs" | "ts" | "tsx" | "jsx" | "rs" | "go")
+        || is_shell_sec_target
+    {
         for (idx, line) in text.lines().enumerate() {
             let lineno = idx + 1;
+            if has_live_secret_pattern(line) {
+                findings.push(GuardFinding {
+                    rule_id: "SC-SEC-001".to_string(),
+                    level: "error".to_string(),
+                    file_path: rel.to_string(),
+                    line: lineno,
+                    message: "Hardcoded credential pattern detected in source code.".to_string(),
+                    remediation: "Load secrets exclusively from environment variables or Worker secret bindings.".to_string(),
+                    estimated_monthly_savings_usd: None,
+                });
+            }
             let trimmed = line.trim_start();
-            if trimmed.starts_with('#') || trimmed.starts_with("//") {
+            if trimmed.starts_with('#') || trimmed.starts_with("//") || is_shell_sec_target {
                 continue;
             }
             if line.to_ascii_lowercase().contains(&legacy_mor_host) {
@@ -1346,134 +1540,251 @@ fn check_manifest_or_code_file(path: &Path, rel: &str, findings: &mut Vec<GuardF
                     estimated_monthly_savings_usd: Some(42),
                 });
             }
-            if has_live_secret_pattern(line) {
-                findings.push(GuardFinding {
-                    rule_id: "SC-SEC-001".to_string(),
-                    level: "error".to_string(),
-                    file_path: rel.to_string(),
-                    line: lineno,
-                    message: "Hardcoded credential pattern detected in source code.".to_string(),
-                    remediation: "Load secrets exclusively from environment variables or Worker secret bindings.".to_string(),
-                    estimated_monthly_savings_usd: None,
-                });
-            }
         }
     }
 }
 
-fn collect_files_sorted(root: &Path, current: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(current)?
-        .filter_map(|res| res.ok().map(|e| e.path()))
-        .collect();
-    entries.sort();
-    for path in entries {
-        let rel = match path.strip_prefix(root) {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
-        let parts: Vec<&str> = rel.iter().filter_map(|p| p.to_str()).collect();
-        if parts.iter().any(|p| SKIP_DIRS.contains(p)) {
-            continue;
+fn collect_files_sorted(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    while let Some((current, depth)) = stack.pop() {
+        if depth > MAX_SCAN_DEPTH {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("Directory nesting exceeds maximum scan depth ({MAX_SCAN_DEPTH}): {}", current.display()),
+            ));
         }
-        if matches!(parts.first().copied(), Some("tests" | "docs" | "public_repo" | "marketing")) {
-            continue;
+        let mut entries: Vec<PathBuf> = Vec::new();
+        for entry_res in fs::read_dir(&current)? {
+            let entry = entry_res?;
+            entries.push(entry.path());
         }
-        if parts.len() >= 2 && parts[0] == "data" && parts[1] == "seeds" {
-            continue;
-        }
-        if path.is_dir() {
-            collect_files_sorted(root, &path, out)?;
-        } else if path.is_file() {
-            out.push(path);
+        entries.sort();
+        for path in entries {
+            let rel = match path.strip_prefix(root) {
+                Ok(r) => r,
+                Err(_) => continue,
+            };
+            if rel.components().any(|c| {
+                matches!(c, Component::Normal(s) if s.to_str().map(|n| SKIP_DIRS.contains(&n)).unwrap_or(false))
+            }) {
+                continue;
+            }
+            let ft = fs::symlink_metadata(&path)?.file_type();
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                if depth + 1 > MAX_SCAN_DEPTH {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("Directory nesting exceeds maximum scan depth ({MAX_SCAN_DEPTH}): {}", path.display()),
+                    ));
+                }
+                stack.push((path, depth + 1));
+            } else if ft.is_file() {
+                out.push(path);
+            }
         }
     }
-    Ok(())
+    out.sort();
+    Ok(out)
+}
+
+fn find_git_repo_and_dir(start_dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut cur = start_dir.canonicalize().ok()?;
+    loop {
+        let dot_git = cur.join(".git");
+        if dot_git.is_dir() {
+            return Some((cur, dot_git));
+        }
+        if dot_git.is_file() {
+            let txt = fs::read_to_string(&dot_git).ok()?;
+            for line in txt.lines() {
+                if let Some(rest) = line.strip_prefix("gitdir:") {
+                    let raw_gd = rest.trim();
+                    if raw_gd.is_empty() {
+                        return None;
+                    }
+                    let gd_path = Path::new(raw_gd);
+                    let resolved = if gd_path.is_absolute() {
+                        gd_path.to_path_buf()
+                    } else {
+                        cur.join(gd_path).canonicalize().ok()?
+                    };
+                    return Some((cur, resolved));
+                }
+            }
+            return None;
+        }
+        if !cur.pop() {
+            return None;
+        }
+    }
+}
+
+fn matches_gitignore_pattern(
+    raw_line: &str,
+    repo_rel: &str,
+    fname: &str,
+    gi_dir_rel: &str,
+) -> Option<bool> {
+    let mut s = raw_line.trim();
+    if s.is_empty() || s.starts_with('#') {
+        return None;
+    }
+    let mut negated = false;
+    if let Some(rest) = s.strip_prefix('!') {
+        negated = true;
+        s = rest.trim();
+    }
+    if s.is_empty() {
+        return None;
+    }
+    let rooted = s.starts_with('/');
+    let pat = s.trim_start_matches('/');
+    let local_rel = if gi_dir_rel.is_empty() {
+        repo_rel
+    } else {
+        repo_rel
+            .strip_prefix(gi_dir_rel)
+            .and_then(|r| r.strip_prefix('/'))?
+    };
+    let matched = if rooted {
+        local_rel == pat
+            || (pat == ".env*" && !local_rel.contains('/') && local_rel.starts_with(".env"))
+            || (pat == ".env.*" && !local_rel.contains('/') && local_rel.starts_with(".env."))
+            || (pat == ".dev.vars*" && !local_rel.contains('/') && local_rel.starts_with(".dev.vars"))
+            || (pat == ".dev.vars.*" && !local_rel.contains('/') && local_rel.starts_with(".dev.vars."))
+    } else {
+        fname == pat
+            || local_rel == pat
+            || (pat == ".env*" && fname.starts_with(".env"))
+            || (pat == "*.env" && fname.ends_with(".env"))
+            || (pat == ".env.*" && fname.starts_with(".env."))
+            || (pat == ".dev.vars*" && fname.starts_with(".dev.vars"))
+            || (pat == ".dev.vars.*" && fname.starts_with(".dev.vars."))
+    };
+    if matched {
+        Some(!negated)
+    } else {
+        None
+    }
+}
+
+fn git_index_contains_path(index_path: &Path, repo_rel: &str) -> Option<bool> {
+    let idx = fs::read(index_path).ok()?;
+    if idx.len() < 32 || &idx[0..4] != b"DIRC" {
+        return None;
+    }
+    let version = u32::from_be_bytes([idx[4], idx[5], idx[6], idx[7]]);
+    if !matches!(version, 2 | 3) {
+        return None;
+    }
+    let entry_count = u32::from_be_bytes([idx[8], idx[9], idx[10], idx[11]]) as usize;
+    let target = repo_rel.as_bytes();
+    let end_limit = idx.len().checked_sub(20)?;
+    let mut offset = 12usize;
+    for _ in 0..entry_count {
+        if offset.checked_add(62)? > end_limit {
+            return None;
+        }
+        let flags = u16::from_be_bytes([idx[offset + 60], idx[offset + 61]]);
+        let hdr_len = if version >= 3 && (flags & 0x4000) != 0 { 64 } else { 62 };
+        let name_start = offset.checked_add(hdr_len)?;
+        if name_start >= end_limit {
+            return None;
+        }
+        let nul_rel = idx[name_start..end_limit].iter().position(|b| *b == 0)?;
+        let nul_pos = name_start + nul_rel;
+        if &idx[name_start..nul_pos] == target {
+            return Some(true);
+        }
+        let raw_len = (nul_pos - offset) + 1;
+        let padded_len = (raw_len + 7) & !7;
+        offset = offset.checked_add(padded_len)?;
+        if offset > end_limit {
+            return None;
+        }
+    }
+    while offset + 8 <= end_limit {
+        let sig = &idx[offset..offset + 4];
+        let ext_sz = u32::from_be_bytes([
+            idx[offset + 4],
+            idx[offset + 5],
+            idx[offset + 6],
+            idx[offset + 7],
+        ]) as usize;
+        if sig == b"link" {
+            return None;
+        }
+        offset = offset.checked_add(8)?.checked_add(ext_sz)?;
+        if offset > end_limit {
+            return None;
+        }
+    }
+    Some(false)
 }
 
 fn is_gitignored_local_env(root: &Path, rel: &str) -> bool {
     let fname = rel.rsplit('/').next().unwrap_or(rel);
     if matches!(
         fname,
-        ".env.example" | ".env.sample" | ".env.template" | ".dev.vars.example"
+        ".env.example"
+            | ".env.sample"
+            | ".env.template"
+            | ".dev.vars.example"
+            | ".dev.vars.sample"
+            | ".dev.vars.template"
     ) {
         return false;
     }
-    if !(fname == ".env"
-        || fname == ".dev.vars"
-        || fname.starts_with(".env.")
-        || fname.starts_with(".dev.vars."))
-    {
+    if !is_dot_env_or_vars_file(fname) {
         return false;
     }
-    let gitignore_path = root.join(".gitignore");
-    let raw_gi = match fs::read_to_string(&gitignore_path) {
-        Ok(s) => s,
+    let (repo_root, gitdir) = match find_git_repo_and_dir(root) {
+        Some(v) => v,
+        None => return false,
+    };
+    let full_path = match root.join(rel).canonicalize() {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    let repo_rel = match full_path.strip_prefix(&repo_root) {
+        Ok(r) => rel_path_to_posix(r),
         Err(_) => return false,
     };
     let mut ignored = false;
-    for raw_line in raw_gi.lines() {
-        let mut line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut negated = false;
-        if let Some(rest) = line.strip_prefix('!') {
-            negated = true;
-            line = rest.trim();
-        }
-        if line.is_empty() {
-            continue;
-        }
-        let rooted = line.starts_with('/');
-        let pat = line.trim_start_matches('/');
-        let matched = if rooted {
-            rel == pat
-                || (pat == ".env.*" && !rel.contains('/') && rel.starts_with(".env."))
-                || (pat == ".dev.vars.*" && !rel.contains('/') && rel.starts_with(".dev.vars."))
+    let segs: Vec<&str> = repo_rel.split('/').collect();
+    let mut gi_dirs = vec![String::new()];
+    let mut acc = Vec::new();
+    for seg in &segs[..segs.len().saturating_sub(1)] {
+        acc.push(*seg);
+        gi_dirs.push(acc.join("/"));
+    }
+    for gd in gi_dirs {
+        let gi_path = if gd.is_empty() {
+            repo_root.join(".gitignore")
         } else {
-            fname == pat
-                || rel == pat
-                || (pat == ".env*" && fname.starts_with(".env"))
-                || (pat == "*.env" && fname.ends_with(".env"))
-                || (pat == ".env.*" && fname.starts_with(".env."))
-                || (pat == ".dev.vars*" && fname.starts_with(".dev.vars"))
-                || (pat == ".dev.vars.*" && fname.starts_with(".dev.vars."))
+            repo_root.join(&gd).join(".gitignore")
         };
-        if matched {
-            ignored = !negated;
+        if !gi_path.is_file() {
+            continue;
+        }
+        let raw_gi = match fs::read_to_string(&gi_path) {
+            Ok(s) => s,
+            Err(_) => return false,
+        };
+        for raw_line in raw_gi.lines() {
+            if let Some(new_state) = matches_gitignore_pattern(raw_line, &repo_rel, fname, &gd) {
+                ignored = new_state;
+            }
         }
     }
     if !ignored {
         return false;
     }
-    let index_path = root.join(".git").join("index");
-    if let Ok(idx) = fs::read(&index_path) {
-        let rel_bytes = rel.as_bytes();
-        let mut needle = Vec::with_capacity(rel_bytes.len() + 1);
-        needle.extend_from_slice(rel_bytes);
-        needle.push(0);
-        let want_len = rel_bytes.len().min(0x0FFF);
-        if idx.len() >= needle.len() + 62 {
-            let mut pos = 62;
-            while pos + needle.len() <= idx.len() {
-                if &idx[pos..pos + needle.len()] == needle.as_slice() {
-                    let v2_len = (((idx[pos - 2] & 0x0F) as usize) << 8) | (idx[pos - 1] as usize);
-                    if v2_len == want_len {
-                        return false;
-                    }
-                    if pos >= 64 && (idx[pos - 4] & 0x40) != 0 {
-                        let v3_len =
-                            (((idx[pos - 4] & 0x0F) as usize) << 8) | (idx[pos - 3] as usize);
-                        if v3_len == want_len {
-                            return false;
-                        }
-                    }
-                }
-                pos += 1;
-            }
-        }
-    }
-    true
+    matches!(git_index_contains_path(&gitdir.join("index"), &repo_rel), Some(false))
 }
 
 /// Scan a directory tree or single file cleanly and return sorted findings.
@@ -1489,53 +1800,58 @@ pub fn scan_repository(target: &Path) -> io::Result<Vec<GuardFinding>> {
 
     if root.is_file() {
         let rel = root.file_name().and_then(|s| s.to_str()).unwrap_or("target");
-        if !is_self_guard_file(rel) {
-            let ext = root.extension().and_then(|s| s.to_str()).unwrap_or("");
-            if matches!(rel, "wrangler.toml" | "wrangler.jsonc" | "wrangler.json") {
-                check_wrangler_file(&root, rel, &mut findings);
-                run_compiled_rules_on_file(&root, rel, false, &mut findings);
-            } else if matches!(ext, "yml" | "yaml") {
-                let text_single = fs::read_to_string(&root).unwrap_or_default();
-                let is_wf_yaml = matches!(rel, "action.yml" | "action.yaml")
-                    || (text_single.contains("runs-on:") && text_single.contains("steps:"))
-                    || (text_single.contains("on:") && text_single.contains("jobs:"));
-                if is_wf_yaml {
-                    check_workflow_file(&root, rel, &mut findings);
-                    run_compiled_rules_on_file(&root, rel, true, &mut findings);
-                } else {
-                    check_manifest_or_code_file(&root, rel, &mut findings);
-                    run_compiled_rules_on_file(&root, rel, false, &mut findings);
-                }
+        let ext = root.extension().and_then(|s| s.to_str()).unwrap_or("");
+        let raw_bytes = fs::read(&root)?;
+        let text_single = String::from_utf8_lossy(&raw_bytes).into_owned();
+        if matches!(rel, "wrangler.toml" | "wrangler.jsonc" | "wrangler.json") {
+            check_wrangler_file(&root, rel, &raw_bytes, &mut findings);
+            run_compiled_rules_on_file(&root, rel, &text_single, false, &mut findings);
+        } else if matches!(ext, "yml" | "yaml") {
+            let is_wf_yaml = matches!(rel, "action.yml" | "action.yaml")
+                || (text_single.contains("runs-on:") && text_single.contains("steps:"))
+                || (text_single.contains("on:") && text_single.contains("jobs:"));
+            if is_wf_yaml {
+                check_workflow_file(rel, &text_single, &mut findings);
+                run_compiled_rules_on_file(&root, rel, &text_single, true, &mut findings);
             } else {
-                check_manifest_or_code_file(&root, rel, &mut findings);
-                run_compiled_rules_on_file(&root, rel, false, &mut findings);
+                check_manifest_or_code_file(&root, rel, &text_single, &mut findings);
+                run_compiled_rules_on_file(&root, rel, &text_single, false, &mut findings);
             }
+        } else {
+            check_manifest_or_code_file(&root, rel, &text_single, &mut findings);
+            run_compiled_rules_on_file(&root, rel, &text_single, false, &mut findings);
         }
     } else {
-        let mut files = Vec::new();
-        collect_files_sorted(&root, &root, &mut files)?;
+        let files = collect_files_sorted(&root)?;
         for path in files {
             let rel_path = match path.strip_prefix(&root) {
                 Ok(r) => r,
                 Err(_) => continue,
             };
-            let rel = rel_path.to_string_lossy().replace('\\', "/");
-            if is_self_guard_file(&rel) || is_gitignored_local_env(&root, &rel) {
+            let rel = rel_path_to_posix(rel_path);
+            if is_gitignored_local_env(&root, &rel) {
                 continue;
             }
             let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
             let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+            let is_wf = (rel.starts_with(".github/workflows/") && matches!(ext, "yml" | "yaml"))
+                || matches!(rel.as_str(), "action.yml" | "action.yaml");
+            if !is_scannable_file(&path, is_wf) {
+                continue;
+            }
             if matches!(fname, "wrangler.toml" | "wrangler.jsonc" | "wrangler.json") {
-                check_wrangler_file(&path, &rel, &mut findings);
-                run_compiled_rules_on_file(&path, &rel, false, &mut findings);
-            } else if (rel.starts_with(".github/workflows/") && matches!(ext, "yml" | "yaml"))
-                || matches!(rel.as_str(), "action.yml" | "action.yaml")
-            {
-                check_workflow_file(&path, &rel, &mut findings);
-                run_compiled_rules_on_file(&path, &rel, true, &mut findings);
+                let raw_bytes = fs::read(&path)?;
+                let text = String::from_utf8_lossy(&raw_bytes).into_owned();
+                check_wrangler_file(&path, &rel, &raw_bytes, &mut findings);
+                run_compiled_rules_on_file(&path, &rel, &text, false, &mut findings);
+            } else if is_wf {
+                let text = read_scannable_text(&path)?;
+                check_workflow_file(&rel, &text, &mut findings);
+                run_compiled_rules_on_file(&path, &rel, &text, true, &mut findings);
             } else {
-                check_manifest_or_code_file(&path, &rel, &mut findings);
-                run_compiled_rules_on_file(&path, &rel, false, &mut findings);
+                let text = read_scannable_text(&path)?;
+                check_manifest_or_code_file(&path, &rel, &text, &mut findings);
+                run_compiled_rules_on_file(&path, &rel, &text, false, &mut findings);
             }
         }
     }
@@ -1777,15 +2093,16 @@ pub fn findings_to_markdown(findings: &[GuardFinding]) -> String {
             "warning" => "[WARN]",
             _ => "[INFO]",
         };
-        let msg = f.message.replace('|', "\\|").replace('\n', " ");
-        let fix = f.remediation.replace('|', "\\|").replace('\n', " ");
+        let msg = sanitize_md_cell(&f.message);
+        let fix = sanitize_md_cell(&f.remediation);
+        let loc = sanitize_md_cell(&f.file_path);
         out.push_str(&format!(
             "| `{} {}` | +{} | `{}` | `{}:{}` | {} | {} |\n",
             sev_tag,
             f.level.to_ascii_uppercase(),
             pts,
             f.rule_id,
-            f.file_path,
+            loc,
             f.line,
             msg,
             fix
@@ -1796,10 +2113,10 @@ pub fn findings_to_markdown(findings: &[GuardFinding]) -> String {
         out.push_str(&format!(
             "- [{}] {}:{}: {}\n+ Fix: {}\n",
             f.rule_id,
-            f.file_path,
+            f.file_path.replace(['\r', '\n'], " "),
             f.line,
-            f.message.replace('\n', " "),
-            f.remediation.replace('\n', " ")
+            f.message.replace(['\r', '\n'], " "),
+            f.remediation.replace(['\r', '\n'], " ")
         ));
     }
     out.push_str("```\n");
@@ -1929,7 +2246,7 @@ pub fn findings_to_sarif(findings: &[GuardFinding]) -> String {
                 json_escape(&f.rule_id),
                 json_escape(&f.level),
                 json_escape(&msg),
-                json_escape(&f.file_path),
+                json_escape(&encode_sarif_uri(&f.file_path)),
                 f.line.max(1),
                 pts,
                 json_escape(cat),
@@ -2126,6 +2443,47 @@ mod tests {
         let md_out = findings_to_markdown(&findings);
         assert!(md_out.contains("### Category Breakdown"));
         assert!(md_out.contains("| Severity | Points |"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hardens_symlinks_non_utf8_yaml_quotes_env_and_sarif_uris() {
+        let dir = make_temp_dir("cwe_hardening");
+        fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        let ghp = ["gh", "p_", "1234567890abcdef1234567890abcdef1234"].concat();
+        let mut py_bytes = b"# \xe9\nTOK = \"".to_vec();
+        py_bytes.extend_from_slice(ghp.as_bytes());
+        py_bytes.extend_from_slice(b"\"\n");
+        fs::write(dir.join("latin1.py"), py_bytes).unwrap();
+        fs::write(
+            dir.join(".github/workflows/q.yml"),
+            format!("jobs:\n  t:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: \"echo ' # ok' && TOK={ghp}\"\n"),
+        )
+        .unwrap();
+        fs::write(dir.join(".gitignore"), ".env\n.env.*\n.dev.vars*\n").unwrap();
+        fs::write(dir.join(".env.production"), format!("TOKEN={ghp}\n")).unwrap();
+        fs::write(dir.join(".dev.vars.example"), format!("TOKEN={ghp}\n")).unwrap();
+        fs::create_dir_all(dir.join("public_repo")).unwrap();
+        fs::write(dir.join("public_repo/leak.py"), format!("K = \"{ghp}\"\n")).unwrap();
+        #[cfg(unix)]
+        {
+            let _ = std::os::unix::fs::symlink(".", dir.join("loop_a"));
+            let _ = std::os::unix::fs::symlink(".", dir.join("loop_b"));
+        }
+        fs::write(dir.join("a#1?b%20c.py"), format!("K = \"{ghp}\"\n")).unwrap();
+
+        let findings = scan_repository(&dir).expect("scan hardened");
+        assert!(findings.iter().any(|f| f.file_path == "latin1.py" && f.rule_id == "SC-SEC-001"));
+        assert!(findings.iter().any(|f| f.file_path == ".github/workflows/q.yml" && f.rule_id == "SC-SEC-001"));
+        assert!(findings.iter().any(|f| f.file_path == ".env.production" && f.rule_id == "SC-SEC-001"));
+        assert!(findings.iter().any(|f| f.file_path == ".dev.vars.example" && f.rule_id == "SC-SEC-001"));
+        assert!(findings.iter().any(|f| f.file_path == "public_repo/leak.py" && f.rule_id == "SC-SEC-001"));
+        let sarif = findings_to_sarif(&findings);
+        assert!(sarif.contains("\"uri\": \"a%231%3Fb%2520c.py\""), "missing encoded uri in {sarif}");
+
+        let deep = "[".repeat(80) + &"]".repeat(80);
+        assert!(JsonParser::new(&deep).parse_root().is_err());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

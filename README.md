@@ -1,4 +1,4 @@
-# StackCaliper CLI, GitHub Action, API & Remote MCP (v1.20.0)
+# StackCaliper CLI, GitHub Action, API & Remote MCP (v1.21.0)
 
 [![Best Coding Model](https://stackcaliper.ca/api/v1/badges/best-coding.svg)](https://stackcaliper.ca/pricing-radar/)
 [![Best Reasoning Model](https://stackcaliper.ca/api/v1/badges/best-reasoning.svg)](https://stackcaliper.ca/pricing-radar/)

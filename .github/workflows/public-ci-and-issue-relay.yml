@@ -56,13 +56,18 @@ jobs:
         run: |
           export PATH="${HOME}/.cargo/bin:${PATH}"
           if ! command -v cargo >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf --retry 5 --retry-all-errors --retry-delay 2 https://sh.rustup.rs | sh -s -- -y --profile minimal --component clippy
-            export PATH="${HOME}/.cargo/bin:${PATH}"
+            echo "::error::Rust cargo toolchain not found in PATH."
+            exit 2
+          fi
+          if ! cargo clippy --version >/dev/null 2>&1; then
+            rustup component add --component clippy || rustup component add clippy
           fi
           cargo test --manifest-path rust-guard/Cargo.toml
           cargo clippy --manifest-path rust-guard/Cargo.toml -- -D warnings
-          cargo run --manifest-path rust-guard/Cargo.toml -- . --format json > /tmp/guard-report.json || true
-          cargo run --manifest-path rust-guard/Cargo.toml -- . --strict --summary-markdown /tmp/guard-summary.md
+          REPORT_TMP="${RUNNER_TEMP:-/tmp}/guard-report.json"
+          SUMMARY_TMP="${RUNNER_TEMP:-/tmp}/guard-summary.md"
+          cargo run --manifest-path rust-guard/Cargo.toml -- . --format json > "${REPORT_TMP}" || true
+          cargo run --manifest-path rust-guard/Cargo.toml -- . --strict --summary-markdown "${SUMMARY_TMP}"
           python3 -m json.tool openapi.json > /dev/null
           python3 -m py_compile examples/python_client.py
           if command -v node >/dev/null 2>&1; then node --check examples/node_mcp_and_rest.mjs; fi

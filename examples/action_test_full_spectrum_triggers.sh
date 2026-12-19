@@ -18,9 +18,10 @@ cat > "${WORK_DIR}/requirements.txt" <<'REQ'
 urllib3==1.26.4
 cryptography==39.0.0
 REQ
-cat > "${WORK_DIR}/app.py" <<'APP'
+GHP_PFX="ghp_"
+cat > "${WORK_DIR}/app.py" <<APP
 MODEL = "gpt-3.5-turbo"
-SECRET_TOKEN = "ghp_1234567890abcdef1234567890abcdef1234"
+SECRET_TOKEN = "${GHP_PFX}1234567890abcdef1234567890abcdef1234"
 APP
 
 set +e

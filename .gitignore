@@ -1,2 +1,4 @@
 /rust-guard/target/
-/rust-guard/Cargo.lock
+__pycache__/
+*.py[cod]
+.DS_Store

@@ -7,7 +7,7 @@ export PATH="${HOME}/.cargo/bin:/usr/share/rust/.cargo/bin:/usr/local/cargo/bin:
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
-cargo build --release --manifest-path "${ROOT_REPO}/rust-guard/Cargo.toml" --quiet
+cargo build --release --locked --manifest-path "${ROOT_REPO}/rust-guard/Cargo.toml" --quiet
 BIN="${ROOT_REPO}/rust-guard/target/release/stackcaliper-guard"
 
 cat > "${WORK_DIR}/Dockerfile" <<'DOCKER'
@@ -31,7 +31,7 @@ set -e
 test "${RC}" -ne 0
 "${BIN}" "${WORK_DIR}" --format sarif > "${WORK_DIR}/report.sarif" || true
 
-python3 - "${WORK_DIR}/report.json" "${WORK_DIR}/summary.md" "${WORK_DIR}/report.sarif" <<'PY'
+python3 -I -S - "${WORK_DIR}/report.json" "${WORK_DIR}/summary.md" "${WORK_DIR}/report.sarif" <<'PY'
 import json, sys
 rep = json.load(open(sys.argv[1], encoding="utf-8"))
 md = open(sys.argv[2], encoding="utf-8").read()

@@ -60,45 +60,56 @@ runs:
         INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
       run: |
         set -euo pipefail
-        export PATH="${HOME}/.cargo/bin:/usr/share/rust/.cargo/bin:/usr/local/cargo/bin:${PATH}"
+        WORKSPACE_DIR="$(pwd -P)"
+        unset BASH_ENV ENV PROMPT_COMMAND CDPATH LD_PRELOAD LD_AUDIT \
+              CARGO_ENCODED_RUSTFLAGS RUSTC RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER \
+              RUSTFLAGS RUSTDOC RUSTDOCFLAGS CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR
+        for _v in $(compgen -e); do
+          case "${_v}" in
+            CARGO_*|RUSTC*|RUSTDOC*|RUSTFLAGS*|RUSTUP_TOOLCHAIN|PYTHON*|DYLD_*|LD_*|GCC_EXEC_PREFIX|COMPILER_PATH|LIBRARY_PATH|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|OBJC_INCLUDE_PATH|GIT_*)
+              unset "${_v}"
+              ;;
+          esac
+        done
+        if [ -n "${RUSTUP_HOME:-}" ]; then
+          case "${RUSTUP_HOME}" in
+            /*)
+              if [ -L "${RUSTUP_HOME}" ] || [ ! -d "${RUSTUP_HOME}" ]; then
+                unset RUSTUP_HOME
+              else
+                _RH_CANON="$(cd "${RUSTUP_HOME}" && pwd -P)"
+                case "${_RH_CANON}" in
+                  "${WORKSPACE_DIR}"|"${WORKSPACE_DIR}"/*|/tmp|/tmp/*|/var/tmp|/var/tmp/*)
+                    unset RUSTUP_HOME
+                    ;;
+                esac
+              fi
+              ;;
+            *)
+              unset RUSTUP_HOME
+              ;;
+          esac
+        fi
+        _SAFE_PATH=""
+        IFS=':' read -r -a _PATH_PARTS <<< "${PATH:-}"
+        for _pe in "${_PATH_PARTS[@]}"; do
+          case "${_pe}" in
+            /*)
+              case "${_pe}" in
+                "${WORKSPACE_DIR}"|"${WORKSPACE_DIR}"/*) ;;
+                *) _SAFE_PATH="${_SAFE_PATH:+${_SAFE_PATH}:}${_pe}" ;;
+              esac
+              ;;
+          esac
+        done
+        export PATH="${HOME}/.cargo/bin:/usr/share/rust/.cargo/bin:/usr/local/cargo/bin${_SAFE_PATH:+:${_SAFE_PATH}}:/usr/local/bin:/usr/bin:/bin"
         case "${INPUT_OUTPUT_FORMAT}" in
           text|json|sarif) ;;
           *)
-            echo "::error::Invalid output-format '${INPUT_OUTPUT_FORMAT}'. Expected text, json, or sarif."
+            echo "::error::Invalid output-format. Expected text, json, or sarif."
             exit 2
             ;;
         esac
-        if [ -n "${INPUT_SARIF_FILE}" ]; then
-          python3 - "${INPUT_SARIF_FILE}" <<'PY'
-        import os, pathlib, sys
-        rel = sys.argv[1]
-        if any(ord(c) < 32 or ord(c) == 127 for c in rel) or rel.startswith(("/", "-")):
-            print("::error::Invalid sarif-file path: control chars, leading '/', or leading '-' forbidden.")
-            sys.exit(2)
-        parts = pathlib.PurePosixPath(rel).parts
-        if not parts or any(p in {".", ".."} for p in parts) or "\\" in rel:
-            print("::error::Invalid sarif-file path: must be a normalized relative path inside workspace.")
-            sys.exit(2)
-        ws = pathlib.Path.cwd().resolve()
-        cur = ws
-        for comp in parts:
-            cur = cur / comp
-            if os.path.islink(cur):
-                print(f"::error::Refusing to write sarif-file through symbolic link: {cur}")
-                sys.exit(2)
-        if not cur.resolve().is_relative_to(ws):
-            print("::error::Refusing to write sarif-file outside workspace.")
-            sys.exit(2)
-        PY
-        fi
-        TARGET="${INPUT_TARGET_PATH:-.}"
-        case "${TARGET}" in
-          -*) TARGET="./${TARGET}" ;;
-        esac
-        EXTRA_FLAGS=()
-        if [ "${INPUT_FAIL_ON_FINDINGS}" = "true" ]; then
-          EXTRA_FLAGS+=(--strict)
-        fi
         if ! command -v cargo >/dev/null 2>&1; then
           echo "::error::Rust cargo toolchain not found in PATH. Use a runner with Rust preinstalled or install a verified Rust toolchain prior to this step."
           exit 2
@@ -107,38 +118,125 @@ runs:
         SUMMARY_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/sc-summary.XXXXXXXX")"
         SARIF_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/sc-sarif.XXXXXXXX")"
         JSON_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/sc-json.XXXXXXXX")"
-        trap 'rm -rf "${BUILD_TMP}" "${SUMMARY_TMP}" "${SARIF_TMP}" "${JSON_TMP}"' EXIT
+        TARGET_OUT_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/sc-target.XXXXXXXX")"
+        trap 'rm -rf "${BUILD_TMP}" "${SUMMARY_TMP}" "${SARIF_TMP}" "${JSON_TMP}" "${TARGET_OUT_TMP}"' EXIT
+        cd "${BUILD_TMP}"
+        python3 -I -S - "${WORKSPACE_DIR}" "${INPUT_TARGET_PATH:-.}" "${INPUT_SARIF_FILE}" "${TARGET_OUT_TMP}" "${BUILD_TMP}" <<'PY'
+        import os, pathlib, sys
+        ws = pathlib.Path(sys.argv[1]).resolve()
+        raw_target = sys.argv[2]
+        sarif_rel = sys.argv[3]
+        out_tmp = sys.argv[4]
+        build_tmp = pathlib.Path(sys.argv[5]).resolve()
+        _BIDI = frozenset({0x200E, 0x200F, 0x061C, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069})
+        def _bad_ctrl(s):
+            return any(ord(c) < 32 or (127 <= ord(c) <= 159) or ord(c) in (0x2028, 0x2029) or ord(c) in _BIDI for c in s)
+        for anc in (build_tmp, *build_tmp.parents):
+            if anc == ws or anc.is_relative_to(ws):
+                print("::error::Refusing to build inside workspace directory.")
+                sys.exit(2)
+            if str(anc) in {"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"}:
+                for marker in (".cargo", "rust-toolchain", "rust-toolchain.toml"):
+                    if (anc / marker).exists() or os.path.islink(anc / marker):
+                        print("::error::Refusing to build with untrusted toolchain config in temporary directory.")
+                        sys.exit(2)
+        if _bad_ctrl(raw_target):
+            print("::error::Invalid target-path: control or bidi characters forbidden.")
+            sys.exit(2)
+        t_path = pathlib.Path(raw_target)
+        cand = t_path if t_path.is_absolute() else (ws / raw_target)
+        if os.path.islink(cand):
+            print("::error::Refusing to scan top-level symbolic link target.")
+            sys.exit(2)
+        resolved_t = cand.resolve()
+        if not resolved_t.is_relative_to(ws):
+            print("::error::Refusing to scan target-path outside workspace.")
+            sys.exit(2)
+        cur_t = ws
+        for comp in resolved_t.relative_to(ws).parts:
+            cur_t = cur_t / comp
+            if os.path.islink(cur_t):
+                print("::error::Refusing to scan target-path traversing symbolic link.")
+                sys.exit(2)
+        if sarif_rel:
+            if _bad_ctrl(sarif_rel) or sarif_rel.startswith(("/", "-")) or "\\" in sarif_rel:
+                print("::error::Invalid sarif-file path: control chars, backslash, leading '/', or leading '-' forbidden.")
+                sys.exit(2)
+            parts = pathlib.PurePosixPath(sarif_rel).parts
+            if not parts or any(p in {".", "..", ".git"} for p in parts):
+                print("::error::Invalid sarif-file path: must be a normalized relative path outside .git.")
+                sys.exit(2)
+            cur = ws
+            for comp in parts:
+                cur = cur / comp
+                if os.path.islink(cur):
+                    print("::error::Refusing to write sarif-file through symbolic link.")
+                    sys.exit(2)
+            if not cur.resolve().is_relative_to(ws):
+                print("::error::Refusing to write sarif-file outside workspace.")
+                sys.exit(2)
+        with open(out_tmp, "w", encoding="utf-8") as fh:
+            fh.write(str(resolved_t))
+        PY
+        TARGET_ABS="$(cat "${TARGET_OUT_TMP}")"
+        EXTRA_FLAGS=()
+        if [ "${INPUT_FAIL_ON_FINDINGS}" = "true" ]; then
+          EXTRA_FLAGS+=(--strict)
+        fi
+        mkdir -p "${BUILD_TMP}/src" "${BUILD_TMP}/cargo-home"
         cp "${ACTION_DIR}/rust-guard/Cargo.toml" "${BUILD_TMP}/Cargo.toml"
-        cp -R "${ACTION_DIR}/rust-guard/src" "${BUILD_TMP}/src"
-        (
-          cd "${BUILD_TMP}"
-          unset RUSTC RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER RUSTFLAGS                 CARGO_BUILD_RUSTC CARGO_BUILD_RUSTC_WRAPPER CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER CARGO_BUILD_RUSTFLAGS
-          cargo build --release --offline --quiet
-        )
+        cp "${ACTION_DIR}/rust-guard/Cargo.lock" "${BUILD_TMP}/Cargo.lock"
+        cp "${ACTION_DIR}/rust-guard/src/main.rs" "${BUILD_TMP}/src/main.rs"
+        cp "${ACTION_DIR}/rust-guard/src/lib.rs" "${BUILD_TMP}/src/lib.rs"
+        cp "${ACTION_DIR}/rust-guard/src/generated_rules.rs" "${BUILD_TMP}/src/generated_rules.rs"
+        CARGO_HOME="${BUILD_TMP}/cargo-home" cargo build --release --locked --offline --config net.offline=true --target-dir "${BUILD_TMP}/target" --quiet
         BIN="${BUILD_TMP}/target/release/stackcaliper-guard"
         printf '\033[1;36m==> StackCaliper PR Cost, CVE & EOL Guard (Risk Score + Annotations)\033[0m\n'
         set +e
-        GITHUB_OUTPUT="" "${BIN}" "${TARGET}" --format "${INPUT_OUTPUT_FORMAT}" --summary-markdown "${SUMMARY_TMP}" "${EXTRA_FLAGS[@]}"
+        GITHUB_OUTPUT="" "${BIN}" --format "${INPUT_OUTPUT_FORMAT}" --summary-markdown "${SUMMARY_TMP}" "${EXTRA_FLAGS[@]}" -- "${TARGET_ABS}"
         RC=$?
         set -e
-        if [ -n "${INPUT_SARIF_FILE}" ]; then
-          GITHUB_OUTPUT="" "${BIN}" "${TARGET}" --format sarif > "${SARIF_TMP}" || true
+        if [ "${RC}" -eq 0 ] || [ "${RC}" -eq 1 ]; then
+          if [ -n "${INPUT_SARIF_FILE}" ]; then
+            GITHUB_OUTPUT="" "${BIN}" --format sarif -- "${TARGET_ABS}" > "${SARIF_TMP}" || true
+          fi
+          GITHUB_OUTPUT="" "${BIN}" --format json -- "${TARGET_ABS}" > "${JSON_TMP}" || true
         fi
-        GITHUB_OUTPUT="" "${BIN}" "${TARGET}" --format json > "${JSON_TMP}" || true
-        python3 - "${JSON_TMP}" "${GITHUB_OUTPUT:-}" "${INPUT_SARIF_FILE}" "${SARIF_TMP}" <<'PY'
-        import json, os, pathlib, sys
+        python3 -I -S - "${WORKSPACE_DIR}" "${JSON_TMP}" "${GITHUB_OUTPUT:-}" "${INPUT_SARIF_FILE}" "${SARIF_TMP}" "${RC}" "${GITHUB_STEP_SUMMARY:-}" "${SUMMARY_TMP}" <<'PY'
+        import json, os, pathlib, stat, sys
         def _clean(val):
             return str(val).replace("\r", "").replace("\n", "").replace("\x00", "")
-        sarif_rel = sys.argv[3]
-        sarif_tmp = sys.argv[4]
-        if sarif_rel:
-            ws = pathlib.Path.cwd().resolve()
+        def _safe_append_file(path_str, payload_bytes):
+            if not path_str or any(c in path_str for c in ("\r", "\n", "\x00")):
+                return
+            if os.path.islink(path_str):
+                print("::error::Refusing to append through symbolic link.")
+                sys.exit(2)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(path_str, flags, 0o644)
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+                    print("::error::Refusing to append to non-regular or hardlinked target.")
+                    sys.exit(2)
+                with os.fdopen(fd, "ab", closefd=False) as afh:
+                    afh.write(payload_bytes)
+            finally:
+                os.close(fd)
+        ws = pathlib.Path(sys.argv[1]).resolve()
+        sarif_rel = sys.argv[4]
+        sarif_tmp = sys.argv[5]
+        rc_val = int(sys.argv[6])
+        sum_path = sys.argv[7]
+        sum_tmp = sys.argv[8]
+        written_sarif = ""
+        if sarif_rel and rc_val in (0, 1) and os.path.getsize(sarif_tmp) > 0:
             parts = pathlib.PurePosixPath(sarif_rel).parts
             cur = ws
             for comp in parts[:-1]:
                 cur = cur / comp
                 if os.path.islink(cur):
-                    print(f"::error::Refusing to follow symbolic link directory: {cur}")
+                    print("::error::Refusing to follow symbolic link directory.")
                     sys.exit(2)
                 if not cur.exists():
                     cur.mkdir(mode=0o755)
@@ -147,32 +245,56 @@ runs:
                     sys.exit(2)
             target = cur / parts[-1]
             if os.path.islink(target):
-                print(f"::error::Refusing to overwrite symbolic link: {target}")
+                print("::error::Refusing to overwrite symbolic link.")
                 sys.exit(2)
             data_bytes = pathlib.Path(sarif_tmp).read_bytes()
-            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+            flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
             fd = os.open(str(target), flags, 0o644)
-            with os.fdopen(fd, "wb") as sfh:
-                sfh.write(data_bytes)
-        try:
-            with open(sys.argv[1], encoding="utf-8") as rf:
-                data = json.load(rf)
-        except Exception:
-            data = {}
-        out_path = sys.argv[2]
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+                    print("::error::Refusing to write non-regular or hardlinked sarif-file target.")
+                    sys.exit(2)
+                os.ftruncate(fd, 0)
+                os.lseek(fd, 0, os.SEEK_SET)
+                with os.fdopen(fd, "wb", closefd=False) as sfh:
+                    sfh.write(data_bytes)
+            finally:
+                os.close(fd)
+            written_sarif = sarif_rel
+        data = {}
+        if rc_val in (0, 1):
+            try:
+                with open(sys.argv[2], encoding="utf-8") as rf:
+                    parsed = json.load(rf)
+                if isinstance(parsed, dict) and "risk_grade" in parsed:
+                    data = parsed
+            except Exception:
+                data = {}
+        out_path = sys.argv[3]
         if out_path:
-            with open(out_path, "a", encoding="utf-8") as fh:
-                fh.write(
+            if rc_val not in (0, 1) or not data:
+                payload = (
+                    "count=0\n"
+                    "risk_score=100\n"
+                    "raw_risk_score=100\n"
+                    "risk_grade=ERROR\n"
+                    f"remediation_sla=Scan failed (exit {rc_val})\n"
+                    "active_rules_checked=0\n"
+                    "sarif_file=\n"
+                )
+            else:
+                payload = (
                     f"count={_clean(data.get('count', 0))}\n"
                     f"risk_score={_clean(data.get('risk_score', 0))}\n"
                     f"raw_risk_score={_clean(data.get('raw_score', 0))}\n"
                     f"risk_grade={_clean(data.get('risk_grade', 'A'))}\n"
                     f"remediation_sla={_clean(data.get('remediation_sla', 'Clean (0 findings)'))}\n"
                     f"active_rules_checked={_clean(data.get('active_rules_checked', 10))}\n"
-                    f"sarif_file={_clean(sarif_rel)}\n"
+                    f"sarif_file={_clean(written_sarif)}\n"
                 )
+            _safe_append_file(out_path, payload.encode("utf-8"))
+        if sum_path and os.path.isfile(sum_tmp) and os.path.getsize(sum_tmp) > 0:
+            _safe_append_file(sum_path, pathlib.Path(sum_tmp).read_bytes())
         PY
-        if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -s "${SUMMARY_TMP}" ]; then
-          cat "${SUMMARY_TMP}" >> "${GITHUB_STEP_SUMMARY}"
-        fi
         exit "${RC}"

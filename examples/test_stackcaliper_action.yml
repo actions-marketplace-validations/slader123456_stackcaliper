@@ -8,17 +8,18 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   verify-guard-action:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run StackCaliper PR Cost, CVE & EOL Guard
         id: guard
-        uses: slader123456/stackcaliper@latest
+        uses: slader123456/stackcaliper@a2835d6baab7608580f89d368b22c0f5b5ce17bd # v1
         with:
           target-path: "."
           output-format: "sarif"
@@ -27,9 +28,16 @@ jobs:
 
       - name: Show Risk Outputs
         if: always()
+        env:
+          ACTIVE_RULES: ${{ steps.guard.outputs.active-rules-checked }}
+          FINDINGS_COUNT: ${{ steps.guard.outputs.findings-count }}
+          RISK_SCORE: ${{ steps.guard.outputs.risk-score }}
+          RISK_GRADE: ${{ steps.guard.outputs.risk-grade }}
+          RAW_RISK_SCORE: ${{ steps.guard.outputs.raw-risk-score }}
+          REMEDIATION_SLA: ${{ steps.guard.outputs.remediation-sla }}
         run: |
-          echo "Rules Checked: ${{ steps.guard.outputs.active-rules-checked }}"
-          echo "Findings: ${{ steps.guard.outputs.findings-count }}"
-          echo "Risk Score: ${{ steps.guard.outputs.risk-score }}/100 (${{ steps.guard.outputs.risk-grade }})"
-          echo "Raw Points: ${{ steps.guard.outputs.raw-risk-score }}"
-          echo "SLA Window: ${{ steps.guard.outputs.remediation-sla }}"
+          echo "Rules Checked: ${ACTIVE_RULES}"
+          echo "Findings: ${FINDINGS_COUNT}"
+          echo "Risk Score: ${RISK_SCORE}/100 (${RISK_GRADE})"
+          echo "Raw Points: ${RAW_RISK_SCORE}"
+          echo "SLA Window: ${REMEDIATION_SLA}"

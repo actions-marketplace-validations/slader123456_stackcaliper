@@ -1,4 +1,4 @@
-# StackCaliper CLI, GitHub Action, API & Remote MCP (v1.21.0)
+# StackCaliper CLI, GitHub Action, API & Remote MCP (v1.23.0)
 
 [![Best Coding Model](https://stackcaliper.ca/api/v1/badges/best-coding.svg)](https://stackcaliper.ca/pricing-radar/)
 [![Best Reasoning Model](https://stackcaliper.ca/api/v1/badges/best-reasoning.svg)](https://stackcaliper.ca/pricing-radar/)
@@ -40,7 +40,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Fetch current repo code before running the check
-        uses: actions/checkout@main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: StackCaliper PR Cost, CVE & EOL Guard
         id: guard
@@ -53,7 +55,7 @@ jobs:
 
       - name: Upload SARIF report to GitHub Code Scanning
         if: always() && hashFiles('stackcaliper.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: "stackcaliper.sarif"
 ```

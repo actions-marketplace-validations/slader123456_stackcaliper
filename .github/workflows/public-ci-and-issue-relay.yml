@@ -19,9 +19,15 @@ jobs:
     if: github.event_name != 'issues'
     permissions:
       contents: read
-      pull-requests: write
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      risk_score: ${{ steps.self_audit.outputs.risk-score }}
+      raw_risk_score: ${{ steps.self_audit.outputs.raw-risk-score }}
+      risk_grade: ${{ steps.self_audit.outputs.risk-grade }}
+      findings_count: ${{ steps.self_audit.outputs.findings-count }}
+      remediation_sla: ${{ steps.self_audit.outputs.remediation-sla }}
+      active_rules_checked: ${{ steps.self_audit.outputs.active-rules-checked }}
     steps:
       - name: Checkout public repo
         id: checkout
@@ -38,6 +44,7 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          find "${GITHUB_WORKSPACE:-.}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
           git init -q .
           git remote set-url origin "https://github.com/${REPO_FULL}.git" || git remote add origin "https://github.com/${REPO_FULL}.git"
           AUTH_B64="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 | tr -d '\n')"
@@ -62,33 +69,46 @@ jobs:
           if ! cargo clippy --version >/dev/null 2>&1; then
             rustup component add --component clippy || rustup component add clippy
           fi
-          cargo test --manifest-path rust-guard/Cargo.toml
-          cargo clippy --manifest-path rust-guard/Cargo.toml -- -D warnings
-          REPORT_TMP="${RUNNER_TEMP:-/tmp}/guard-report.json"
-          SUMMARY_TMP="${RUNNER_TEMP:-/tmp}/guard-summary.md"
-          cargo run --manifest-path rust-guard/Cargo.toml -- . --format json > "${REPORT_TMP}" || true
-          cargo run --manifest-path rust-guard/Cargo.toml -- . --strict --summary-markdown "${SUMMARY_TMP}"
-          python3 -m json.tool openapi.json > /dev/null
-          python3 -m py_compile examples/python_client.py
+          cargo test --locked --manifest-path rust-guard/Cargo.toml
+          cargo clippy --locked --manifest-path rust-guard/Cargo.toml -- -D warnings
+          SUMMARY_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/sc-pub-summary.XXXXXXXX")"
+          trap 'rm -f "${SUMMARY_TMP}"' EXIT
+          cargo run --locked --manifest-path rust-guard/Cargo.toml -- . --strict --summary-markdown "${SUMMARY_TMP}"
+          python3 -I -m json.tool openapi.json > /dev/null
+          python3 -I -m py_compile examples/python_client.py
           if command -v node >/dev/null 2>&1; then node --check examples/node_mcp_and_rest.mjs; fi
           bash -n examples/curl_cookbook.sh examples/action_test_clean_baseline.sh examples/action_test_full_spectrum_triggers.sh
           bash examples/action_test_clean_baseline.sh .
           bash examples/action_test_full_spectrum_triggers.sh .
 
       - name: Run StackCaliper Self-Audit Action
+        id: self_audit
+        if: always()
         uses: ./
         with:
           target-path: "."
           fail-on-findings: "true"
 
+  pr-review-comment:
+    needs: [rust-guard-ci]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      pull-requests: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
       - name: Request Copilot automated PR review & post Guard report on same-repo PRs
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO_NAME: ${{ github.repository }}
           PR_NUM: ${{ github.event.pull_request.number }}
+          CI_RESULT: ${{ needs.rust-guard-ci.result }}
+          RISK_SCORE: ${{ needs.rust-guard-ci.outputs.risk_score }}
+          RISK_GRADE: ${{ needs.rust-guard-ci.outputs.risk_grade }}
+          FINDINGS_COUNT: ${{ needs.rust-guard-ci.outputs.findings_count }}
+          REMEDIATION_SLA: ${{ needs.rust-guard-ci.outputs.remediation_sla }}
         run: |
-          python3 - <<'PY'
+          python3 -I -S - <<'PY'
           import json, os, time, urllib.error, urllib.request
           token = (os.environ.get("GH_TOKEN") or "").strip()
           repo = os.environ.get("REPO_NAME", "")
@@ -100,7 +120,7 @@ jobs:
               "Authorization": f"Bearer {token}",
               "X-GitHub-Api-Version": "2022-11-28",
               "Content-Type": "application/json",
-              "User-Agent": "StackCaliper-Public-CI/1.12",
+              "User-Agent": "StackCaliper-Public-CI/1.23",
           }
           def gh_api(method, url, payload=None):
               data = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -122,27 +142,41 @@ jobs:
           try:
               st_r, _ = gh_api("POST", f"https://api.github.com/repos/{repo}/pulls/{pr_num}/requested_reviewers", {"reviewers": ["copilot-pull-request-reviewer[bot]"]})
               print("Requested Copilot review:", st_r)
-          except urllib.error.HTTPError as exc:
-              print(f"::notice::Copilot reviewer request returned HTTP {exc.code} (repository ruleset handles Copilot review automatically when active).")
+          except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
+              print(f"::notice::Copilot reviewer request skipped: {exc}")
           marker = "<!-- stackcaliper-public-pr-review -->"
-          rep = json.load(open("/tmp/guard-report.json", encoding="utf-8")) if os.path.exists("/tmp/guard-report.json") else {}
+          ci_res = (os.environ.get("CI_RESULT") or "unknown").strip()
+          raw_grade = (os.environ.get("RISK_GRADE") or "").strip()
+          if ci_res != "success" and not raw_grade:
+              score = "N/A"
+              grade = "ERROR"
+              cnt = "N/A"
+              sla = f"CI job status: {ci_res}"
+          else:
+              score = os.environ.get("RISK_SCORE") or "0"
+              grade = raw_grade or "A"
+              cnt = os.environ.get("FINDINGS_COUNT") or "0"
+              sla = os.environ.get("REMEDIATION_SLA") or "Clean (0 findings)"
           body = (
               f"{marker}\n"
               f"### StackCaliper Automated PR Guard Summary\n\n"
-              f"- **Risk Score:** `{rep.get('risk_score', 0)}/100` (Grade: `{rep.get('risk_grade', 'A')}`)\n"
-              f"- **Findings:** `{rep.get('count', 0)}` | **SLA:** {rep.get('remediation_sla', 'Clean (0 findings)')}\n"
+              f"- **CI Status:** `{ci_res}`\n"
+              f"- **Risk Score:** `{score}/100` (Grade: `{grade}`)\n"
+              f"- **Findings:** `{cnt}` | **SLA:** {sla}\n"
           )
-          _, comments = gh_api("GET", f"https://api.github.com/repos/{repo}/issues/{pr_num}/comments?per_page=30")
-          existing = next((c for c in comments if isinstance(c, dict) and marker in str(c.get("body", ""))), None)
-          c_url = f"https://api.github.com/repos/{repo}/issues/comments/{existing['id']}" if existing else f"https://api.github.com/repos/{repo}/issues/{pr_num}/comments"
-          c_st, _ = gh_api("PATCH" if existing else "POST", c_url, {"body": body})
-          print("Sticky PR Guard comment status:", c_st)
+          try:
+              _, comments = gh_api("GET", f"https://api.github.com/repos/{repo}/issues/{pr_num}/comments?per_page=30")
+              existing = next((c for c in comments if isinstance(c, dict) and marker in str(c.get("body", ""))), None)
+              c_url = f"https://api.github.com/repos/{repo}/issues/comments/{existing['id']}" if existing else f"https://api.github.com/repos/{repo}/issues/{pr_num}/comments"
+              c_st, _ = gh_api("PATCH" if existing else "POST", c_url, {"body": body})
+              print("Sticky PR Guard comment status:", c_st)
+          except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
+              print(f"::warning::Sticky PR Guard comment skipped after transient error: {exc}")
           PY
 
   relay-issue-to-core:
     if: github.event_name == 'issues'
-    permissions:
-      contents: read
+    permissions: {}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -155,7 +189,7 @@ jobs:
           ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
           ISSUE_URL: ${{ github.event.issue.html_url }}
         run: |
-          python3 - <<'PY'
+          python3 -I -S - <<'PY'
           import json, os, urllib.error, urllib.request
           token = (os.environ.get("CORE_DISPATCH_PAT") or "").strip()
           if not token:

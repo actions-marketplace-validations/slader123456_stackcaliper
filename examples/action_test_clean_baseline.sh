@@ -7,7 +7,7 @@ export PATH="${HOME}/.cargo/bin:/usr/share/rust/.cargo/bin:/usr/local/cargo/bin:
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
-cargo build --release --manifest-path "${ROOT_REPO}/rust-guard/Cargo.toml" --quiet
+cargo build --release --locked --manifest-path "${ROOT_REPO}/rust-guard/Cargo.toml" --quiet
 BIN="${ROOT_REPO}/rust-guard/target/release/stackcaliper-guard"
 
 mkdir -p "${WORK_DIR}/src"
@@ -23,7 +23,7 @@ cryptography>=44.0.0
 REQ
 
 "${BIN}" "${WORK_DIR}" --strict --format json > "${WORK_DIR}/report.json"
-python3 - "${WORK_DIR}/report.json" <<'PY'
+python3 -I -S - "${WORK_DIR}/report.json" <<'PY'
 import json, sys
 rep = json.load(open(sys.argv[1], encoding="utf-8"))
 assert rep.get("count") == 0, f"Expected 0 findings on clean baseline, got {rep}"

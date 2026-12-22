@@ -20,7 +20,7 @@ jobs:
 
       - name: Run StackCaliper PR Cost, CVE & EOL Guard
         id: guard
-        uses: slader123456/stackcaliper@a285bc2b798e084ab6762079a744a4c602eaf934 # v1
+        uses: slader123456/stackcaliper@e89bff54f8d00aabf605bd7b2d57d3e4020b20a3 # v1
         with:
           target-path: "."
           output-format: "sarif"

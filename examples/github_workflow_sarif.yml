@@ -7,10 +7,12 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   stackcaliper-guard:
+    permissions:
+      contents: read
+      security-events: write
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -21,7 +23,7 @@ jobs:
 
       - name: Run StackCaliper Guard Action
         id: guard
-        uses: slader123456/stackcaliper@e89bff54f8d00aabf605bd7b2d57d3e4020b20a3 # v1
+        uses: slader123456/stackcaliper@113e5ac9104b9416ff293e2309d9279253773d10 # v1
         with:
           target-path: "."
           output-format: "sarif"

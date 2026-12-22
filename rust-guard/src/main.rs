@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::env;
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
@@ -7,8 +9,9 @@ use std::process::{self, Command, Stdio};
 use stackcaliper_guard::{
     compute_risk_summary_with_live_rules, finding_points, findings_to_json_with_live_rules,
     findings_to_markdown_with_live_rules, findings_to_sarif_with_live_rules, sanitize_log_field,
-    scan_repository_with_live_rules, verify_and_parse_live_rules_json, LiveOverlayRule,
-    LIVE_GUARD_MAX_BYTES, SCRIPT_VERSION,
+    parse_iso8601_utc_unix_secs, scan_repository_with_live_rules,
+    verify_and_parse_live_rules_json_with_policy, LiveOverlayRule, LIVE_GUARD_MAX_AGE_SECS,
+    LIVE_GUARD_MAX_BYTES, MLDSA87_PK_BYTES, SCRIPT_VERSION,
 };
 
 const MAX_SUMMARY_READ_BYTES: u64 = 16 * 1024 * 1024;
@@ -92,8 +95,21 @@ fn escape_gha_data(text: &str) -> String {
 
 fn clean_gh_output_value(val: &str) -> String {
     val.chars()
-        .filter(|c| !matches!(*c, '\r' | '\n' | '\0'))
+        .filter(|c| {
+            let code = *c as u32;
+            code >= 0x20 && !(0x7F..=0x9F).contains(&code) && code != 0x2028 && code != 0x2029 && !is_bidi_char(code)
+        })
         .collect()
+}
+
+fn is_allowed_fallback_status(s: &str) -> bool {
+    if matches!(s, "disabled" | "fallback_404" | "fallback_legacy_sig_alg" | "fallback_pre_1_30_0" | "offline_fallback" | "curl_unavailable") {
+        return true;
+    }
+    if let Some(rest) = s.strip_prefix("offline_http_") {
+        return rest.len() == 3 && rest.bytes().all(|b| b.is_ascii_digit());
+    }
+    false
 }
 
 fn write_stdout_line(line: &str) {
@@ -444,6 +460,17 @@ fn append_github_output_safe(gh_out: &str, payload: &str) -> io::Result<()> {
 }
 
 fn read_live_rules_file_safe(path: &Path) -> io::Result<Vec<u8>> {
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Parent traversal '..' forbidden in --live-rules-file path",
+        ));
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            verify_existing_parents_nofollow(parent, "--live-rules-file")?;
+        }
+    }
     let meta = fs::symlink_metadata(path)?;
     if meta.file_type().is_symlink() || !meta.file_type().is_file() || !is_single_link(&meta) {
         return Err(io::Error::new(
@@ -496,19 +523,56 @@ fn read_live_rules_file_safe(path: &Path) -> io::Result<Vec<u8>> {
 
 fn fetch_live_rules_via_curl(url: &str, allow_loopback: bool) -> Result<(u16, Vec<u8>), String> {
     let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.bytes().any(|b| b <= 0x20 || b >= 0x7f || matches!(b, b'\\' | b'?' | b'#' | b'@'))
+    {
+        return Err("live_rules_bad_url".to_string());
+    }
     let (scheme, rest) = trimmed.split_once("://").ok_or_else(|| "live_rules_bad_url".to_string())?;
-    let host_port = rest.split('/').next().unwrap_or("");
-    if host_port.contains('@') {
-        return Err("live_rules_disallowed_url_userinfo".to_string());
+    let (host_port, path_part) = match rest.find('/') {
+        Some(pos) => (&rest[..pos], &rest[pos..]),
+        None => (rest, ""),
+    };
+    if path_part != "/api/v1/guard/live-rules" {
+        return Err("live_rules_disallowed_url_path".to_string());
     }
-    let host = if let Some(inner) = host_port.strip_prefix('[') {
-        inner.split(']').next().unwrap_or("")
+    let (host_raw, port_opt) = if let Some(after_open) = host_port.strip_prefix('[') {
+        let Some((inner, tail)) = after_open.split_once(']') else {
+            return Err("live_rules_bad_url".to_string());
+        };
+        if tail.is_empty() {
+            (inner, None)
+        } else if let Some(p_str) = tail.strip_prefix(':') {
+            (inner, Some(p_str))
+        } else {
+            return Err("live_rules_disallowed_url_host".to_string());
+        }
+    } else if let Some((h, p_str)) = host_port.split_once(':') {
+        if p_str.contains(':') {
+            return Err("live_rules_bad_url".to_string());
+        }
+        (h, Some(p_str))
     } else {
-        host_port.split(':').next().unwrap_or("")
-    }
-    .to_ascii_lowercase();
-    let is_loopback = scheme == "http" && allow_loopback && matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1");
-    let is_allowed_https = scheme == "https" && host == "stackcaliper.ca";
+        (host_port, None)
+    };
+    let host = host_raw.to_ascii_lowercase();
+    let port_num: Option<u16> = match port_opt {
+        None => None,
+        Some(ps) if !ps.is_empty() && ps.bytes().all(|b| b.is_ascii_digit()) => {
+            let p = ps.parse::<u16>().map_err(|_| "live_rules_bad_url".to_string())?;
+            if p == 0 {
+                return Err("live_rules_bad_url".to_string());
+            }
+            Some(p)
+        }
+        Some(_) => return Err("live_rules_bad_url".to_string()),
+    };
+    let is_loopback = scheme == "http"
+        && allow_loopback
+        && port_num.is_some()
+        && matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1");
+    let is_allowed_https =
+        scheme == "https" && host == "stackcaliper.ca" && matches!(port_num, None | Some(443));
     if !is_loopback && !is_allowed_https {
         return Err(format!("live_rules_disallowed_url:{host}"));
     }
@@ -519,8 +583,11 @@ fn fetch_live_rules_via_curl(url: &str, allow_loopback: bool) -> Result<(u16, Ve
     let mut cfg_stdin = String::new();
     cfg_stdin.push_str(&format!("user-agent = \"StackCaliperGuard/{SCRIPT_VERSION}\"\n"));
     cfg_stdin.push_str("header = \"Accept: application/json\"\n");
+    cfg_stdin.push_str("header = \"Cache-Control: no-cache\"\n");
     let mut cmd = Command::new(curl_bin);
     cmd.args([
+        "-q",
+        "--globoff",
         "-sS",
         "--max-redirs", "0",
         "--connect-timeout", "2",
@@ -531,7 +598,7 @@ fn fetch_live_rules_via_curl(url: &str, allow_loopback: bool) -> Result<(u16, Ve
     if is_allowed_https {
         cmd.args(["--proto", "=https", "--tlsv1.2"]);
     }
-    cmd.arg(trimmed)
+    cmd.arg("--").arg(trimmed)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -558,7 +625,7 @@ fn fetch_live_rules_via_curl(url: &str, allow_loopback: bool) -> Result<(u16, Ve
 
 fn print_help() {
     write_stdout_line(&format!(
-        "stackcaliper-guard {SCRIPT_VERSION}\nUsage: stackcaliper-guard <target-path> [--format text|json|sarif] [--strict] [--jobs <1..32>] [--live-sync|--no-live-sync] [--require-live-sync] [--live-rules-url <url>] [--live-rules-file <path>] [--require-live-signature] [--trusted-pubkey <hex64>] [--summary-markdown <path>] [--write-json <path>] [--write-sarif <path>] [--write-text <path>] [--version]"
+        "stackcaliper-guard {SCRIPT_VERSION}\nUsage: stackcaliper-guard <target-path> [--format text|json|sarif] [--strict] [--jobs <1..32>] [--live-sync|--no-live-sync] [--require-live-sync] [--live-rules-url <url>] [--live-rules-file <path>] [--require-live-signature] [--trusted-pubkey <hex5184>] [--max-live-age <60..86400>] [--min-poll-generation <n>] [--live-state-file <path>] [--summary-markdown <path>] [--write-json <path>] [--write-sarif <path>] [--write-text <path>] [--version]"
     ));
 }
 
@@ -643,6 +710,9 @@ fn main() {
     let mut live_rules_file: Option<PathBuf> = None;
     let mut trusted_pubkeys: Vec<String> = Vec::new();
     let mut live_sync_status_override: Option<String> = None;
+    let mut max_live_age: u64 = LIVE_GUARD_MAX_AGE_SECS;
+    let mut min_poll_generation: u64 = 0;
+    let mut live_state_file: Option<PathBuf> = None;
     let mut end_of_opts = false;
 
     let parse_utf8_out = |flag: &str, idx: usize| -> PathBuf {
@@ -817,18 +887,56 @@ fn main() {
                 }
                 "--trusted-pubkey" => {
                     i += 1;
-                    if i >= args.len() || args[i].len() != 64 || !args[i].bytes().all(|b| b.is_ascii_hexdigit()) {
-                        write_stderr_error("--trusted-pubkey requires 64 hex chars");
+                    if i >= args.len() || args[i].len() != MLDSA87_PK_BYTES * 2 || !args[i].bytes().all(|b| b.is_ascii_hexdigit()) {
+                        write_stderr_error("--trusted-pubkey requires 5184 hex chars");
                         process::exit(2);
                     }
                     trusted_pubkeys.push(args[i].to_ascii_lowercase());
                     i += 1;
                     continue;
                 }
+                "--max-live-age" => {
+                    i += 1;
+                    let Some(s_age) = args.get(i) else {
+                        write_stderr_error("--max-live-age requires an integer between 60 and 86400");
+                        process::exit(2);
+                    };
+                    let Ok(v) = s_age.parse::<u64>() else {
+                        write_stderr_error("--max-live-age requires an integer between 60 and 86400");
+                        process::exit(2);
+                    };
+                    if !(60..=86_400).contains(&v) {
+                        write_stderr_error("--max-live-age requires an integer between 60 and 86400");
+                        process::exit(2);
+                    }
+                    max_live_age = v;
+                    i += 1;
+                    continue;
+                }
+                "--min-poll-generation" => {
+                    i += 1;
+                    let Some(s) = args.get(i) else {
+                        write_stderr_error("--min-poll-generation requires a non-negative integer");
+                        process::exit(2);
+                    };
+                    let Ok(v) = s.parse::<u64>() else {
+                        write_stderr_error("--min-poll-generation requires a non-negative integer");
+                        process::exit(2);
+                    };
+                    min_poll_generation = v;
+                    i += 1;
+                    continue;
+                }
+                "--live-state-file" => {
+                    i += 1;
+                    live_state_file = Some(parse_utf8_out("--live-state-file", i));
+                    i += 1;
+                    continue;
+                }
                 "--live-sync-status" => {
                     i += 1;
-                    if i >= args.len() {
-                        write_stderr_error("--live-sync-status requires a value");
+                    if i >= args.len() || !is_allowed_fallback_status(&args[i]) {
+                        write_stderr_error("--live-sync-status only accepts non-verified fallback states");
                         process::exit(2);
                     }
                     live_sync_status_override = Some(args[i].clone());
@@ -858,8 +966,66 @@ fn main() {
         process::exit(2);
     }
 
+    if live_sync && no_live_sync {
+        write_stderr_error("--live-sync and --no-live-sync cannot be combined");
+        process::exit(2);
+    }
+    if require_live_sync && no_live_sync {
+        write_stderr_error("--require-live-sync cannot be combined with --no-live-sync");
+        process::exit(2);
+    }
+    if no_live_sync && live_rules_file.is_some() {
+        write_stderr_error("--no-live-sync cannot be combined with --live-rules-file");
+        process::exit(2);
+    }
+    if live_sync && live_rules_file.is_some() {
+        write_stderr_error("--live-sync and --live-rules-file are mutually exclusive");
+        process::exit(2);
+    }
+    if require_live_sync && live_sync_status_override.is_some() && live_rules_file.is_none() {
+        write_stderr_error("--require-live-sync failed: pre-fetched live sync was unavailable");
+        process::exit(2);
+    }
+    let now_unix_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let mut live_rules: Vec<LiveOverlayRule> = Vec::new();
     let mut live_sync_status = live_sync_status_override.unwrap_or_else(|| "disabled".to_string());
+    let mut live_sync_verified = false;
+    let wm_key = if let Some(ref p) = live_rules_file {
+        format!("file:{}", p.to_string_lossy())
+    } else {
+        live_rules_url.clone()
+    };
+    let check_and_save_wm = |wm_path: &Option<PathBuf>, key: &str, gen: u64, polled_at: &str| -> Result<(), String> {
+        let Some(p) = wm_path else { return Ok(()); };
+        let polled_u = parse_iso8601_utc_unix_secs(polled_at).ok_or_else(|| "live_rules_bad_polled_at".to_string())?;
+        let mut entries: std::collections::BTreeMap<String, (u64, u64)> = std::collections::BTreeMap::new();
+        if p.exists() {
+            let existing = read_live_rules_file_safe(p).map_err(|e| format!("watermark_read_failed:{e}"))?;
+            let txt = std::str::from_utf8(&existing).map_err(|_| "watermark_bad_utf8".to_string())?;
+            for ln in txt.lines() {
+                let mut parts = ln.split('\t');
+                if let (Some(k), Some(g), Some(t)) = (parts.next(), parts.next(), parts.next()) {
+                    if let (Ok(gv), Ok(tv)) = (g.parse::<u64>(), t.parse::<u64>()) {
+                        entries.insert(k.to_string(), (gv, tv));
+                    }
+                }
+            }
+        }
+        if let Some(&(prev_g, prev_t)) = entries.get(key) {
+            if gen < prev_g || polled_u < prev_t {
+                return Err("live_rules_poll_generation_rollback".to_string());
+            }
+        }
+        entries.insert(key.to_string(), (gen, polled_u));
+        let mut out_s = String::new();
+        for (k, (g, t)) in entries {
+            out_s.push_str(&format!("{}\t{g}\t{t}\n", clean_gh_output_value(&k)));
+        }
+        write_output_file_safe(p, &out_s, "--live-state-file").map_err(|e| format!("watermark_write_failed:{e}"))
+    };
     if let Some(lr_path) = live_rules_file {
         let raw_lr = match read_live_rules_file_safe(&lr_path) {
             Ok(b) => b,
@@ -868,23 +1034,37 @@ fn main() {
                 process::exit(2);
             }
         };
-        match verify_and_parse_live_rules_json(&raw_lr, &trusted_pubkeys, require_live_sig) {
+        match verify_and_parse_live_rules_json_with_policy(&raw_lr, &trusted_pubkeys, require_live_sig, now_unix_secs, max_live_age, min_poll_generation) {
             Ok((rules, meta)) => {
+                if let Err(werr) = check_and_save_wm(&live_state_file, &wm_key, meta.poll_generation, &meta.polled_at) {
+                    write_stderr_error(&format!("Live rules watermark rejected: {werr}"));
+                    process::exit(2);
+                }
                 live_sync_status = meta.signature_status;
                 live_rules = rules;
+                live_sync_verified = true;
             }
             Err(err) => {
                 write_stderr_error(&format!("Live rules verification failed: {err}"));
                 process::exit(2);
             }
         }
-    } else if live_sync && !no_live_sync {
+    } else if (live_sync || require_live_sync) && !no_live_sync {
         match fetch_live_rules_via_curl(&live_rules_url, !trusted_pubkeys.is_empty()) {
             Ok((200, body_lr)) => {
-                match verify_and_parse_live_rules_json(&body_lr, &trusted_pubkeys, require_live_sig) {
+                match verify_and_parse_live_rules_json_with_policy(&body_lr, &trusted_pubkeys, require_live_sig, now_unix_secs, max_live_age, min_poll_generation) {
                     Ok((rules, meta)) => {
+                        if let Err(werr) = check_and_save_wm(&live_state_file, &wm_key, meta.poll_generation, &meta.polled_at) {
+                            write_stderr_error(&format!("Live rules watermark rejected: {werr}"));
+                            process::exit(2);
+                        }
                         live_sync_status = meta.signature_status;
                         live_rules = rules;
+                        live_sync_verified = true;
+                    }
+                    Err(err) if err == "live_rules_unsupported_legacy_signature_alg" && !require_live_sync && !require_live_sig => {
+                        live_sync_status = "fallback_legacy_sig_alg".to_string();
+                        let _ = writeln!(io::stderr(), "[WARN] Live rule sync returned legacy pre-PQ signature_alg; continuing with built-in/compiled rules.");
                     }
                     Err(err) => {
                         write_stderr_error(&format!("Live rules verification failed: {err}"));
@@ -918,6 +1098,10 @@ fn main() {
                 process::exit(2);
             }
         }
+    }
+    if require_live_sync && !live_sync_verified {
+        write_stderr_error("--require-live-sync requires verified live rules, but live rule sync did not succeed");
+        process::exit(2);
     }
 
     let target_path = target.unwrap_or_else(|| PathBuf::from("."));

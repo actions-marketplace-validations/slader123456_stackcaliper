@@ -12,20 +12,40 @@ BASE_URL = (os.environ.get("STACKCALIPER_BASE_URL") or os.environ.get("STACKCALI
 API_KEY = os.environ.get("STACKCALIPER_API_KEY", "").strip()
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _validate_base_url(url: str) -> str:
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.username or parsed.password:
+        raise ValueError("Credentials are forbidden in STACKCALIPER_BASE_URL.")
+    if parsed.scheme == "https" and host:
+        return url
+    if parsed.scheme == "http" and host in {"127.0.0.1", "localhost", "::1"}:
+        return url
+    raise ValueError("STACKCALIPER_BASE_URL must use https:// (or http:// on loopback).")
+
+
+_OPENER = urllib.request.build_opener(_NoRedirectHandler(), urllib.request.ProxyHandler({}))
+
+
 def api_get(path: str, params: dict[str, str] | None = None) -> dict[str, object]:
-    url = f"{BASE_URL}{path}"
+    url = f"{_validate_base_url(BASE_URL)}{path}"
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
-    headers = {"Accept": "application/json", "User-Agent": "StackCaliper-Python-Example/1.5"}
+    headers = {"Accept": "application/json", "User-Agent": "StackCaliper-Python-Example/1.6"}
     if API_KEY:
         headers["Authorization"] = f"Bearer {API_KEY}"
     req = urllib.request.Request(url, headers=headers, method="GET")
-    with urllib.request.urlopen(req, timeout=15) as resp:
+    with _OPENER.open(req, timeout=15) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
 def mcp_call(tool_name: str, arguments: dict[str, object]) -> dict[str, object]:
-    headers = {"Content-Type": "application/json", "User-Agent": "StackCaliper-Python-Example/1.5"}
+    headers = {"Content-Type": "application/json", "User-Agent": "StackCaliper-Python-Example/1.6"}
     if API_KEY:
         headers["Authorization"] = f"Bearer {API_KEY}"
     payload = {
@@ -34,8 +54,8 @@ def mcp_call(tool_name: str, arguments: dict[str, object]) -> dict[str, object]:
         "method": "tools/call",
         "params": {"name": tool_name, "arguments": arguments},
     }
-    req = urllib.request.Request(f"{BASE_URL}/mcp", data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=15) as resp:
+    req = urllib.request.Request(f"{_validate_base_url(BASE_URL)}/mcp", data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+    with _OPENER.open(req, timeout=15) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 

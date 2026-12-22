@@ -18,7 +18,7 @@
   "info": {
     "description": "Priority-ordered AI coding/writing/reasoning benchmarks, pricing diffs, NVD/CISA CVEs, runtime EOL dates, live ISO currency conversion (CAD default), 12-language localization, Remote MCP tools, Shared Team Workspaces, multi-key vaults, dual-tier Atom/RSS feeds, filtered alert webhooks, universal attribute queries, and 1812 A3 SVG & JSON technical charts.",
     "title": "StackCaliper AI Benchmarks, Pricing Diff, CVE & Vector Plate API",
-    "version": "1.29.3"
+    "version": "1.31.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -3408,7 +3408,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Live additive rule set and integrity digest"
+            "description": "Live additive rule set with CWE/OWASP metadata and integrity digest"
           },
           "304": {
             "description": "Not Modified"
@@ -3417,14 +3417,14 @@
             "description": "Rate limit exceeded"
           }
         },
-        "summary": "15-minute live delta rules feed for PR Guard & CI scanners (zero repository upload, integrity-hashed, ETag/304 conditional sync)"
+        "summary": "Signed 15-minute live delta rules feed with CWE/OWASP metadata for PR Guard & CI scanners (zero repository upload, integrity-hashed, ETag/304 conditional sync)"
       }
     },
     "/api/v1/guard/scan": {
       "post": {
         "responses": {
           "200": {
-            "description": "Risk Score, Grade, SLA, category breakdown, and findings"
+            "description": "Risk Score, Grade, SLA, category breakdown, CWE/OWASP metadata, and findings"
           },
           "400": {
             "description": "Invalid request or rejected raw credentials"
@@ -3441,7 +3441,7 @@
             "SessionCookieAuth": []
           }
         ],
-        "summary": "Scan a single relative manifest, container file, CI workflow, or code snippet against the same active 15m rule catalog used by PR Guard (Bearer sc_live_* or session required)"
+        "summary": "Scan a single relative manifest, container file, CI workflow, IaC, markup, or multi-language code snippet against active PR Guard, CWE, and OWASP rules (Bearer sc_live_* or session required)"
       }
     },
     "/api/v1/health": {
@@ -3845,7 +3845,7 @@
     }
   ],
   "x-stackcaliper-live": {
-    "active_guard_rules": 1955,
+    "active_guard_rules": 2067,
     "configured_feed_count": 714,
     "diff_count": 1955,
     "last_polled_at": "2026-12-17T12:00:00Z",
@@ -3875,6 +3875,6 @@
       "hi",
       "ar"
     ],
-    "version": "1.29.3"
+    "version": "1.31.0"
   }
 }

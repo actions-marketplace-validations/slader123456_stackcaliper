@@ -1,6 +1,6 @@
 //! StackCaliper zero-dependency static repository scanner for PR gates and local CLI checks.
 //!
-//! SCRIPT_VERSION = "1.29.3"
+//! SCRIPT_VERSION = "1.31.0"
 //! ROOT_CAUSE_HISTORY:
 //! - RCH-RUST-GUARD-001: Python-only scanner required Python 3.11+ inside every target CI runner.
 //!   Invariant: Compile a self-contained std-only Rust binary implementing full parity across SC-* rules and SARIF 2.1.0.
@@ -40,6 +40,12 @@
 //!   Invariant: Lock SCRIPT_VERSION 1.29.2 1:1 with Cargo.toml, Cargo.lock, contracts.py, and src/stackcaliper/guard/scanner.py.
 //! - RCH-RUST-GUARD-019: Release v1.29.3 synchronizes 7-way CONTRACT_VERSION with Run 51075884537 multi-metal PoP convergence barrier and RFC 9110 multi-ETag parity.
 //!   Invariant: Lock SCRIPT_VERSION 1.29.3 1:1 with Cargo.toml, Cargo.lock, contracts.py, and src/stackcaliper/guard/scanner.py.
+//! - RCH-RUST-GUARD-020: Code Scanning alerts #20/#23/#25-#31 and proactive CWE audit flagged Ed25519 (CWE-327), parallel/eager finding caps (CWE-400), unbounded PEP 508/TOML/manifest clones (CWE-789), unhashed short_description (CWE-345), replayable polled_at (CWE-294), unconditional # JSON escaping (CWE-74), missing env scope, and O(1) SARIF CWE metadata.
+//!   Invariant: Add #![forbid(unsafe_code)], replace Ed25519/SHA-512 with pure-Rust FIPS 204 ML-DSA-87, bound parallel in-flight findings via FindingSink + SeqCst prefix-witness cutoff, enforce 512/256/32/16384 manifest bounds, hash/validate short_description, enforce strict UTC freshness/watermark checks, escape # unconditionally, use ct_eq_bytes, and emit SARIF 2.1.0 CWE/OWASP tags on SCRIPT_VERSION 1.30.0.
+//! - RCH-RUST-GUARD-021: Guard lacked multi-language SC-CWE-* metadata lookup, token_ci matching, markup (.svg/.html/.xml) scope, SC-CI-003 untrusted GHA run: expression checks, SARIF defaultConfiguration/fullDescription/help/3-digit CWE tags, Markdown CWE column, and authenticated cwe_ids/owasp_ids in ML-DSA-87 live rules.
+//!   Invariant: Preserve pinned ML-DSA-87 pubkey, add SC-CI-003, token_ci, markup scope, 17 code exts, COMPILED_RULE_CWE_META binary search + live rule CWE override, SARIF 2.1.0 info->note + 3-digit CWE tags + help text/markdown, Markdown CWE/Taxonomy column, and length-prefixed cwe_ids/owasp_ids in SC-GUARD-RULES-V1 matching Python and Edge JS 1:1 on SCRIPT_VERSION 1.31.0.
+
+#![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -49,11 +55,15 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub const SCRIPT_VERSION: &str = "1.29.3";
-pub const TRUSTED_GUARD_PUBKEYS: &[&str] = &["8a68fc5f83b2edbc48f7bb65a97f176fdd29b128369e00410ec9abde2d2461b4"];
+pub const SCRIPT_VERSION: &str = "1.31.0";
+pub const TRUSTED_GUARD_PUBKEYS: &[&str] = &["e189e8c730f9153d4b452f6638f0f320973ef217891ce74ed052068a0a1791d901630fa0478442c8e702228d67acdc699d7afa7358f2bd46deb4712a061bceeb26969ecde0d7311008ada1b34fdaa9ac1c687e9800c53ae5a363281052477814d4eb4d86ffecd3b76f1f6ba491c560761079b0b958598cef9f136273bfaa2e2904f6ed3bef44b4408a8bc2cbf409d18b6b1efb0dd0aca4bbc537f021af8eb964efaf9d43de352a125ab4919c159d973e6d9814c0d51cf223b2ef8aa59edb3afeea5f2ab97ecec49302e7e6c934648e3605d7f1d5b1b2f589d102223aa573bdd3c613a11ad3cfc8dd87882a31e61893c99f444d3233e26c156f6708d9d04ed4cfebb0d4adc3eeda9f52ccb95c6763f6196b94453bbe57de6681809f0edbdfca9df859a46d2a478b2301cb66110b330562adf2229679f5dbd5bf158f778bec18650f9f7ba6e789e05fd39d277137b254ae94178b8b3095cb716d982962cce35580f42cc6ccf086016292f4190880cec0cb3bae68d3e1dc8368e5ccd85adfe09ab8f879c9a961983ffeb5d11f4842f15aa262419131fbde693f8aad92bc8d871f07b9efdff1947eca7ef849ee2c348d1e75e742ab62bf43e8c202b250f95e8b8ace12feaf640f166d3e9019d39bf3d26286e5149c2e8cc750a7df3eb8ac76d91c99ec0ae83ca0bba3657ecd5fc65fb503b58f578acbe1fa826ecda4d72418b62b4414858e374c9f90aad1e12cab0fba29070e87e569fe701013c86791e63abace306f07f031666d08d4504b5cc012c39ece7e33557f18c3de2105e44d51ca8a6f367a5146ac58c1160c184018dba2edb5c37c9f80ae0ee0471c036e54463fc7844505775bf9ea1b288dc76497659c7e086eb3edc2a5dd7dff3e95dc1d2be6b3d210f7c00c8a939dd4298c3fb1e7081c36568532913e5433f92032e772f6c019e3f82e9ce64cddafc65815ca2fefa8a54c2420742f695c37abe9d92fea0e8c2ac21b94cd598e0a72f9e7eb2148abefa2840928c51e2b636745ed590b133ce5835e7b4e056966f44cced707309c49e0c2fec37fd45232259cc226ebc0fbd3328d680b8a112ebc8c1ecd358544006912fa645af14539cfebf2a3db89034f54de2654dc53f92e79a82cb76a73b62e94e08a6f43278df2e8dd102df497ee95f44503e93f8ecce4c5832f87aa37e208e10db445bae81da10231f95a1464df9da718330f9909d0ba364a024c90e6733846714d479c3763db6850162ffc70d329b7a3362d0e75d4156d68d1858b27103265762f9df07a67c3776c8cd8e3582432f8ed337d2f4ba3eb5aa0ae0a17f56b543d8d3d911b9cb25543d12d783caafc515bcdd1fd3eb3107be20c47906005b53eeaef2566f887ce4c1179a12abaa0abad57352e4f8653be0856a90af834f1be71b4be8a50a98b8f394c9d77816b7ecf3d1827f99b13fa1eab6b91c6340bd56e86649257466a6e23cf9fd6a7869782188d4b162b37d4eaaac7b4fa41bb864f0a495611d1630a5f3ecf3cb41a6ac3c3894e9e1091a6aff6d0dbe52f40b179154d8ce69dfa6b3e841c5c4d01fd98056ec77ff007957beded7c064a0cee255c3e41e4b5a6df675e48ad9497f8154434f08f885e5352d6b203b3afe373c1c042dddc6fe9fcc03cd6cfe80943f77bca2c0d7faa2acc7d50975a6cc52944bc24956a7ef3662a9fd1fd06672bfed128b7c0dd8b3448d8881c03108f2304910bfa80c563dcc17d484f635a25b7438d2262d5d4153f78ebaa9d2155752df318551be62d03b7f1018198b5f6f72818d9233f50564a1b10d8cfa947b82a3d5fb307f05fa25feff571cbb04a17797151fc4e390472fe44769816e9a59b68c1bc88020f9a6f0308967ded8dcaa11e363115dd8872c371ec6056f6299b38f8d2d0cb8bb4623af103eb949721c5d4a09dfb157a52c5ae8423416af4cbb251188a82579956b22007cb083ceff4f9f2f581bb15dc23dfff85d7bb452c001d95f6c1ad7dbeb3a2c597f03b61b5964e8601493d0794f825a83080655ec8c363bdcbc6f72a1d34f4d11bcd337ffc03785b1c10e9aa91bf6f443c57edbe7ed746bbdf7e956402a948df93426da536e286cba90f8f7427281ff3a2252d3c41d737563e29e80b70064dec6661907e7601ed09816772ba2818b2ce80e2c4d37cce3427b6d49557b3627d218728e2676c52e53916559e47c0da6461cfbd0247f1416617d79a6c497687cf12b9110ab26a09b101c27ea51be88d6971399f2f3b48c115dc2b1df0303bb48837a7a4e232d0675d82fbcd986e3aee5900ef947a963aadedc76617ffcf0f155bb8f9723ed90757116cb304276c10cfb02e48bb43d7213f85e4e0fb601d40259ddf0a0e4af4f7ed97c64e60d4c27454868290655b4fb4281204a9b7ab4cd537fdcd632697e8d9f66a31271557327e3b113d3e85cbb34d3e538ca82d8fa758f0e8c8e5fc97d233afc0cc663300b58d8a1be9a997b7eecea4116bb026f9caa0070f20041189e8ff5229608ee5a764db882d93efe93a8eeacf2ab2e618ebea9b39a5aad316364d2c6ab245b357b2d5449978e7221ea6640f2abe92792b104cc884f03764138e241b37228abc8327b50c4cf7d4d542f6306d57dff2ef308c65e9e5df3627b5e47fb9a571fe003380591a89811d34f88b09a6a16b1ef46991229c5dbda84098f7903d6a1b5691b1bd85582427177afc548fb8e142bc41f027d73c396e83be7a35adc70623a07465252c8991707e9fbe392e71c39598aefdb112116d76115dbd9f8a90c39f071f2b2fe0a1b397d71cfd1bb0c2b197ac994573f099156cad5e693d3f8d8a184038ec8e73d1b7d07da2d009df9d964aa73ba60d581528cb7c537a7b6d7a725a3782d16e0d66ccb210bb54b4f4a6c8412aa300f12cabbdb05bd8f8792367354877872c6b97c4c17bc44c3dc6ce3d62940fa3765dd99799116f9ac58a6bb684bd0a6b53fc73900d0d9161a4accfbd001d13b99999e69a1369e563100055157e6993168bb17a19508e547590bbe5a76c91193d97b8ab4deedf3ce431e67c098fbfbef783880f8217da64629865217e738fefb3d2244ccb6531fd5be28af34c686fe6f891310a561bc315d36e77f5200def0659539ac0498c3fef310556d11c3f8de3c0c89dc3356f76a11d988d9d7032b95785b6975065a2a2471b4b4766133f4655060b98f5af715aa5f8aad90c65583f3b9d0661e2cf2e461531694fcd32e30f05324d5c53d1e9355c58018136d22e4fe02e63506e47a3849c216aa40c008549230e562d630cd4e06860bd340f3f4c44c2149e49ffe957972785fab2e61f936ca68403db31f29e6efb0984be3bb93420b53f64532aba8bce2adf36dcaf262cb9d67f06e349a24c4c40952679ed8070b7a571ecb72d583d1855d6cd873d226651b49fe78b1f4eef0801de7262f3e144c5fadfa15e7a02880fefbf483dc0e867c34635cd1c189d7e67cdb202d8b7b0e18711aa4a4a41851f930d49b3cc610250d723677b7eda698d27457001e49c135bedca2cc88a2980fc5d84af50da01e98a5d23e8c95b22c268add6911b82372a5c63bdb5bfcb99f88ec899ec8086444b11586ceed15af90e80ae7565be32e011a6e5a6e1804a49f654a1c01516791ddbdcc6534f234669301735d7714c234ed44261"];
 pub const LIVE_GUARD_SCHEMA_VERSION: &str = "1.0.0";
 pub const LIVE_GUARD_MAX_RULES: usize = 64;
 pub const LIVE_GUARD_MAX_BYTES: usize = 2 * 1024 * 1024;
+pub const LIVE_GUARD_MAX_AGE_SECS: u64 = 3_600;
+pub const LIVE_GUARD_MAX_FUTURE_SKEW_SECS: u64 = 300;
+pub const MLDSA87_PK_BYTES: usize = 2592;
+pub const MLDSA87_SIG_BYTES: usize = 4627;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveOverlayRule {
@@ -71,6 +81,8 @@ pub struct LiveOverlayRule {
     pub monthly_savings_usd: i64,
     pub source_url: String,
     pub observed_at: String,
+    pub cwe_ids: Vec<String>,
+    pub owasp_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +138,7 @@ pub struct RuleDescriptor {
     pub id: &'static str,
     pub name: &'static str,
     pub short_description: &'static str,
+    pub default_level: &'static str,
 }
 
 pub const RULE_DESCRIPTORS: &[RuleDescriptor] = &[
@@ -133,51 +146,67 @@ pub const RULE_DESCRIPTORS: &[RuleDescriptor] = &[
         id: "SC-CF-001",
         name: "Legacy Wrangler TOML",
         short_description: "Migrate wrangler.toml to wrangler.jsonc.",
+        default_level: "warning",
     },
     RuleDescriptor {
         id: "SC-CF-002",
         name: "Cloudflare Worker Safety",
         short_description: "Require valid JSONC, observability traces, and limits.cpu_ms.",
+        default_level: "error",
     },
     RuleDescriptor {
         id: "SC-PAY-001",
         name: "Sunsetting Payment Rail",
         short_description: "Replace sunsetting LemonSqueezy billing rail (ends March 31, 2027).",
+        default_level: "error",
     },
     RuleDescriptor {
         id: "SC-CI-001",
         name: "Deprecated GitHub CI Pin",
         short_description: "Upgrade retired GitHub runners or Node-16 actions.",
+        default_level: "error",
     },
     RuleDescriptor {
         id: "SC-CI-002",
         name: "Node-20 GitHub Action Sunset",
         short_description: "Pin Node-24 compatible v7 action commit SHAs ahead of the Node-20 runner sunset.",
+        default_level: "warning",
+    },
+    RuleDescriptor {
+        id: "SC-CI-003",
+        name: "GitHub Actions Expression Injection",
+        short_description: "Bind untrusted GitHub event fields via env: instead of inline ${{ }} inside run: commands.",
+        default_level: "error",
     },
     RuleDescriptor {
         id: "SC-CVE-001",
         name: "Actively Exploited Dependency Pin",
         short_description: "Upgrade vulnerable package pins exposed to active CISA KEV or critical CVEs.",
+        default_level: "error",
     },
     RuleDescriptor {
         id: "SC-AI-001",
         name: "Retired AI Model Identifier",
         short_description: "Replace retired or costly legacy LLM identifiers.",
+        default_level: "error",
     },
     RuleDescriptor {
         id: "SC-PY-001",
         name: "End-of-Life Python Version",
         short_description: "Upgrade Python version floor to >=3.11.",
+        default_level: "warning",
     },
     RuleDescriptor {
         id: "SC-NODE-001",
         name: "End-of-Life Node.js Version",
         short_description: "Upgrade Node.js runtime to active LTS (>=22).",
+        default_level: "warning",
     },
     RuleDescriptor {
         id: "SC-SEC-001",
         name: "Embedded Live Credential",
         short_description: "Remove hardcoded API keys, GitHub tokens, or private keys before push.",
+        default_level: "error",
     },
 ];
 
@@ -244,27 +273,150 @@ const MAX_VISITED_DIRS: usize = 50_000;
 const MAX_DIR_ENTRIES: usize = 100_000;
 const MAX_GIT_INDEX_ENTRIES: usize = 500_000;
 const MAX_MANIFEST_DEPS: usize = 100_000;
+const MAX_INFLIGHT_FINDINGS: usize = MAX_FINDINGS + 1;
+const MAX_PKG_NAME_BYTES: usize = 512;
+const MAX_DEP_VERSION_BYTES: usize = 256;
+const MAX_VERSION_CLAUSES: usize = 32;
+const MAX_GITIGNORE_CACHE_FILES: usize = 256;
+const MAX_GITIGNORE_TOTAL_RULES: usize = 8_192;
 const MAX_TOTAL_SCANNED_BYTES: usize = 256 * 1024 * 1024;
 const MAX_XML_BUF_BYTES: usize = 64 * 1024;
 const MAX_MARKDOWN_FINDINGS: usize = 200;
 
-fn push_dep(deps: &mut Vec<DepEntry>, entry: DepEntry) -> io::Result<()> {
+fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= std::hint::black_box(x ^ y);
+    }
+    std::hint::black_box(diff) == 0
+}
+
+fn max_findings_err() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("Guard findings exceed maximum safe limit ({MAX_FINDINGS})"),
+    )
+}
+
+struct FindingSink<'a> {
+    findings: &'a mut Vec<GuardFinding>,
+    global_budget: Option<&'a AtomicUsize>,
+    deferred_by_global: bool,
+}
+
+impl<'a> FindingSink<'a> {
+    fn new(findings: &'a mut Vec<GuardFinding>, global_budget: Option<&'a AtomicUsize>) -> Self {
+        Self {
+            findings,
+            global_budget,
+            deferred_by_global: false,
+        }
+    }
+
+    fn ensure_slot(&mut self) -> io::Result<()> {
+        if self.findings.len() >= MAX_FINDINGS {
+            return Err(max_findings_err());
+        }
+        if let Some(global) = self.global_budget {
+            if global.load(Ordering::Relaxed) >= MAX_INFLIGHT_FINDINGS {
+                self.deferred_by_global = true;
+                return Err(io::Error::other("deferred_global_finding_budget"));
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_raw(
+        &mut self,
+        rule_id: &str,
+        level: &str,
+        file_path: &str,
+        line: usize,
+        message: &str,
+        remediation: &str,
+        estimated_monthly_savings_usd: Option<i64>,
+    ) -> io::Result<()> {
+        if self.findings.len() >= MAX_FINDINGS {
+            return Err(max_findings_err());
+        }
+        if let Some(global) = self.global_budget {
+            let mut cur = global.load(Ordering::Relaxed);
+            loop {
+                if cur >= MAX_INFLIGHT_FINDINGS {
+                    self.deferred_by_global = true;
+                    return Err(io::Error::other("deferred_global_finding_budget"));
+                }
+                match global.compare_exchange_weak(cur, cur + 1, Ordering::Relaxed, Ordering::Relaxed) {
+                    Ok(_) => break,
+                    Err(actual) => cur = actual,
+                }
+            }
+        }
+        self.findings.push(GuardFinding {
+            rule_id: rule_id.to_string(),
+            level: level.to_string(),
+            file_path: file_path.to_string(),
+            line,
+            message: message.to_string(),
+            remediation: remediation.to_string(),
+            estimated_monthly_savings_usd,
+        });
+        Ok(())
+    }
+}
+
+fn push_dep_bounded(
+    deps: &mut Vec<DepEntry>,
+    norm_pkg: &str,
+    raw_ver: &str,
+    op: &str,
+    line: usize,
+) -> io::Result<()> {
     if deps.len() >= MAX_MANIFEST_DEPS {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"),
         ));
     }
-    deps.push(entry);
+    if norm_pkg.len() > MAX_PKG_NAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Manifest package name exceeds limit ({MAX_PKG_NAME_BYTES} bytes)"),
+        ));
+    }
+    if raw_ver.len() > MAX_DEP_VERSION_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Manifest dependency version exceeds limit ({MAX_DEP_VERSION_BYTES} bytes)"),
+        ));
+    }
+    deps.push(DepEntry {
+        pkg: norm_pkg.to_string(),
+        version: raw_ver.to_ascii_lowercase(),
+        op: op.to_string(),
+        line,
+    });
     Ok(())
+}
+
+fn normalize_pkg_bounded(name: &str) -> io::Result<String> {
+    let trimmed = name.trim();
+    if trimmed.len() > MAX_PKG_NAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Manifest package name exceeds limit ({MAX_PKG_NAME_BYTES} bytes)"),
+        ));
+    }
+    Ok(normalize_pkg(trimmed))
 }
 
 fn push_finding(findings: &mut Vec<GuardFinding>, finding: GuardFinding) -> io::Result<()> {
     if findings.len() >= MAX_FINDINGS {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("Guard findings exceed maximum safe limit ({MAX_FINDINGS})"),
-        ));
+        return Err(max_findings_err());
     }
     findings.push(finding);
     Ok(())
@@ -291,6 +443,7 @@ fn is_bidi_char(code: u32) -> bool {
 /// Neutralize control chars, C1/Unicode newlines, bidi overrides, and runner log-command delimiters.
 pub fn sanitize_log_field(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    let mut prev = '\0';
     for ch in text.chars() {
         let code = ch as u32;
         if ch == '\n' {
@@ -303,11 +456,16 @@ pub fn sanitize_log_field(text: &str) -> String {
             out.push_str(&format!("\\x{code:02x}"));
         } else if code == 0x2028 || code == 0x2029 || is_bidi_char(code) {
             out.push_str(&format!("\\u{code:04x}"));
+        } else if ch == ':' && prev == ':' {
+            out.push_str("\\x3a");
+        } else if ch == '#' && prev == '#' {
+            out.push_str("\\x23");
         } else {
             out.push(ch);
         }
+        prev = ch;
     }
-    out.replace("::", ":\\x3a").replace("##[", "#\\x23[")
+    out
 }
 
 /// Split strictly on CRLF, LF, or bare CR in 1:1 parity with Python scanner.py.
@@ -549,6 +707,23 @@ fn is_code_ext(ext_low: &str) -> bool {
             | "sh"
             | "bash"
             | "zsh"
+            | "c"
+            | "cc"
+            | "cpp"
+            | "cxx"
+            | "h"
+            | "hpp"
+            | "swift"
+            | "scala"
+            | "groovy"
+            | "dart"
+            | "ex"
+            | "exs"
+            | "pl"
+            | "pm"
+            | "ps1"
+            | "sql"
+            | "lua"
     )
 }
 
@@ -569,6 +744,11 @@ fn is_hash_comment_ext(ext_low: &str) -> bool {
             | "lock"
             | "mod"
             | "sum"
+            | "ex"
+            | "exs"
+            | "pl"
+            | "pm"
+            | "ps1"
     )
 }
 
@@ -594,6 +774,16 @@ fn is_slash_comment_ext(ext_low: &str) -> bool {
             | "jsonc"
             | "gradle"
             | "kts"
+            | "c"
+            | "cc"
+            | "cpp"
+            | "cxx"
+            | "h"
+            | "hpp"
+            | "swift"
+            | "scala"
+            | "groovy"
+            | "dart"
     )
 }
 
@@ -628,7 +818,10 @@ fn is_manifest_filename(fname: &str, ext_low: &str) -> bool {
             | "composer.lock"
             | "packages.config"
             | "directory.packages.props"
-    ) || ext_low == "csproj"
+            | "mix.exs"
+            | "pubspec.yaml"
+            | "pubspec.lock"
+    ) || matches!(ext_low, "csproj" | "fsproj" | "vbproj")
         || (low.starts_with("requirements") && low.ends_with(".txt"))
 }
 
@@ -709,6 +902,15 @@ fn line_is_non_code_comment(trimmed: &str, fname: &str, ext_low: &str) -> bool {
     if uses_slash && trimmed.starts_with("//") {
         return true;
     }
+    if matches!(ext_low, "sql" | "lua") && trimmed.starts_with("--") {
+        return true;
+    }
+    if matches!(ext_low, "svg" | "html" | "htm" | "xml")
+        && trimmed.starts_with("<!--")
+        && trimmed.ends_with("-->")
+    {
+        return true;
+    }
     false
 }
 
@@ -765,7 +967,11 @@ fn strip_workflow_yaml_comment(
     let code = &line[..cut];
     let trimmed = code.trim();
     if is_yaml_block_scalar_header(trimmed) {
-        let lead = line.bytes().take_while(|b| *b == b' ').count();
+        let mut lead = line.bytes().take_while(|b| *b == b' ').count();
+        let rest_b = &line.as_bytes()[lead..];
+        if rest_b.len() >= 2 && rest_b[0] == b'-' && matches!(rest_b[1], b' ' | b'\t') && trimmed.contains(':') {
+            lead += 1 + rest_b[1..].iter().take_while(|&&b| b == b' ' || b == b'\t').count();
+        }
         return (code, Some(lead));
     }
     let _ = cur_block;
@@ -835,6 +1041,7 @@ fn encode_sarif_uri(file_path: &str) -> String {
 
 fn sanitize_ctrl_md(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    let mut prev = '\0';
     for ch in text.chars() {
         let code = ch as u32;
         if matches!(code, 0x0D | 0x0A | 0x09 | 0x2028 | 0x2029) {
@@ -845,15 +1052,25 @@ fn sanitize_ctrl_md(text: &str) -> String {
             } else {
                 out.push_str(&format!("\\u{code:04x}"));
             }
+        } else if ch == ':' && prev == ':' {
+            out.push_str("\\x3a");
+        } else if ch == '#' && prev == '#' {
+            out.push_str("\\x23");
         } else {
             out.push(ch);
         }
+        prev = ch;
     }
-    out.replace("::", ":\\x3a").replace("##[", "#\\x23[")
+    out
 }
 
 fn sanitize_md_cell(text: &str) -> String {
-    let base = text.replace('\\', "\\\\").replace('|', "\\|").replace('`', "'");
+    let base = text
+        .replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace('`', "'")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
     sanitize_ctrl_md(&base)
 }
 
@@ -933,9 +1150,14 @@ fn rule_matches_file_scope(path: &Path, is_workflow_target: bool, scope: &str) -
         fname_low.as_str(),
         "wrangler.toml" | "wrangler.jsonc" | "wrangler.json"
     );
-    let is_iac = matches!(ext.as_str(), "tf" | "tfvars" | "hcl")
-        || (matches!(ext.as_str(), "yml" | "yaml") && !is_workflow_target);
+    let is_iac = matches!(ext.as_str(), "tf" | "tfvars" | "hcl" | "bicep")
+        || (matches!(ext.as_str(), "yml" | "yaml") && !is_workflow_target)
+        || matches!(
+            fname_low.as_str(),
+            "netlify.toml" | "fly.toml" | "samconfig.toml"
+        );
     let is_code = is_code_ext(&ext);
+    let is_markup = matches!(ext.as_str(), "svg" | "html" | "htm") || (ext == "xml" && !is_manifest);
     let is_env = is_dot_env_or_vars_file(fname)
         || matches!(
             fname_low.as_str(),
@@ -948,6 +1170,8 @@ fn rule_matches_file_scope(path: &Path, is_workflow_target: bool, scope: &str) -
         "iac" => is_iac,
         "wrangler" => is_wrangler,
         "code" => is_code,
+        "markup" => is_markup,
+        "env" => is_env,
         "any_code_and_config" => {
             is_manifest
                 || is_dockerfile
@@ -955,6 +1179,7 @@ fn rule_matches_file_scope(path: &Path, is_workflow_target: bool, scope: &str) -
                 || is_iac
                 || is_wrangler
                 || is_code
+                || is_markup
                 || is_env
         }
         _ => false,
@@ -1171,6 +1396,14 @@ fn extract_quoted_strings(s: &str) -> Vec<String> {
 
 fn extract_first_quoted_value(s: &str) -> Option<String> {
     let trimmed = s.trim_start();
+    if let Some(rest) = trimmed.strip_prefix("\"\"\"") {
+        let end = rest.find("\"\"\"")?;
+        return Some(rest[..end].to_string());
+    }
+    if let Some(rest) = trimmed.strip_prefix("'''") {
+        let end = rest.find("'''")?;
+        return Some(rest[..end].to_string());
+    }
     let first = trimmed.as_bytes().first().copied()?;
     if first != b'"' && first != b'\'' {
         return None;
@@ -1217,6 +1450,12 @@ fn extract_key_quoted_eq(code: &str, key: &str) -> Option<String> {
 }
 
 fn parse_pep508_spec(raw: &str, line: usize, deps: &mut Vec<DepEntry>) -> io::Result<()> {
+    if raw.len() > MAX_MANIFEST_SPEC_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Manifest dependency spec exceeds {MAX_MANIFEST_SPEC_BYTES} bytes"),
+        ));
+    }
     let no_cmt = strip_hash_comment_outside_quotes(raw);
     let s = no_cmt.split(';').next().unwrap_or("").trim();
     if s.is_empty()
@@ -1235,9 +1474,15 @@ fn parse_pep508_spec(raw: &str, line: usize, deps: &mut Vec<DepEntry>) -> io::Re
     while i < bytes.len()
         && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'.' | b'_' | b'-'))
     {
+        if i >= MAX_PKG_NAME_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Manifest package name exceeds limit ({MAX_PKG_NAME_BYTES} bytes)"),
+            ));
+        }
         i += 1;
     }
-    let pkg = normalize_pkg(&s[..i]);
+    let raw_pkg_slice = &s[..i];
     if i < bytes.len() && bytes[i] == b'[' {
         if let Some(close_rel) = s[i..].find(']') {
             i += close_rel + 1;
@@ -1252,7 +1497,16 @@ fn parse_pep508_spec(raw: &str, line: usize, deps: &mut Vec<DepEntry>) -> io::Re
     if rest.is_empty() {
         return Ok(());
     }
+    let pkg = normalize_pkg_bounded(raw_pkg_slice)?;
+    let mut clause_count = 0usize;
     for clause in rest.split(',') {
+        clause_count += 1;
+        if clause_count > MAX_VERSION_CLAUSES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Manifest version clause count exceeds limit ({MAX_VERSION_CLAUSES})"),
+            ));
+        }
         let c = clause.trim();
         if c.is_empty() {
             continue;
@@ -1272,6 +1526,12 @@ fn parse_pep508_spec(raw: &str, line: usize, deps: &mut Vec<DepEntry>) -> io::Re
             && (vb[vi].is_ascii_alphanumeric()
                 || matches!(vb[vi], b'.' | b'_' | b'+' | b'!' | b'-'))
         {
+            if vi >= MAX_DEP_VERSION_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Manifest dependency version exceeds limit ({MAX_DEP_VERSION_BYTES} bytes)"),
+                ));
+            }
             vi += 1;
         }
         if vi == 0 {
@@ -1280,13 +1540,8 @@ fn parse_pep508_spec(raw: &str, line: usize, deps: &mut Vec<DepEntry>) -> io::Re
         if matches!(op, "!=" | ">" | "<" | ">=") {
             continue;
         }
-        let ver = v_part[..vi].trim_start_matches(['v', 'V']).to_ascii_lowercase();
-        push_dep(deps, DepEntry {
-            pkg: pkg.clone(),
-            version: ver,
-            op: op.to_string(),
-            line,
-        })?;
+        let ver_slice = v_part[..vi].trim_start_matches(['v', 'V']);
+        push_dep_bounded(deps, &pkg, ver_slice, op, line)?;
     }
     Ok(())
 }
@@ -1572,6 +1827,12 @@ impl<'a> LineJsonParser<'a> {
 }
 
 fn add_npm_dep(raw_pkg: &str, raw_spec: &str, line: usize, deps: &mut Vec<DepEntry>) -> io::Result<()> {
+    if raw_pkg.trim().len() > MAX_MANIFEST_SPEC_BYTES || raw_spec.trim().len() > MAX_MANIFEST_SPEC_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Manifest entry exceeds {MAX_MANIFEST_SPEC_BYTES} bytes"),
+        ));
+    }
     let mut pkg = raw_pkg;
     let mut spec = raw_spec.trim();
     if let Some(rest) = spec.strip_prefix("npm:") {
@@ -1585,22 +1846,20 @@ fn add_npm_dep(raw_pkg: &str, raw_spec: &str, line: usize, deps: &mut Vec<DepEnt
     if pkg.is_empty() || spec.is_empty() {
         return Ok(());
     }
-    let (op, ver) = split_version_op(spec);
-    let ver_clean = ver
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .split(',')
-        .next()
-        .unwrap_or("")
-        .trim();
-    if !ver_clean.is_empty() {
-        push_dep(deps, DepEntry {
-            pkg: normalize_pkg(pkg),
-            version: ver_clean.to_ascii_lowercase(),
-            op: op.to_string(),
-            line,
-        })?;
+    let norm_pkg = normalize_pkg_bounded(pkg)?;
+    for alt in spec.split("||") {
+        let (op, ver) = split_version_op(alt.trim());
+        let ver_clean = ver
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .split(',')
+            .next()
+            .unwrap_or("")
+            .trim();
+        if !ver_clean.is_empty() {
+            push_dep_bounded(deps, &norm_pkg, ver_clean, op, line)?;
+        }
     }
     Ok(())
 }
@@ -1763,6 +2022,7 @@ fn match_toml_dep_subsection(section: &str) -> Option<&str> {
         .or_else(|| rest.strip_prefix("build-dependencies."))
         .or_else(|| rest.strip_prefix("dependencies."))?;
     if !after.is_empty()
+        && after.len() <= MAX_PKG_NAME_BYTES
         && after
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
@@ -1860,12 +2120,8 @@ fn extract_toml_deps(fname_low: &str, text: &str) -> io::Result<Vec<DepEntry>> {
                 .unwrap_or_else(|| pkg.clone());
             let (op, ver) = split_version_op(&ver_raw);
             if !ver.is_empty() && !matches!(op, "!=" | ">" | "<" | ">=") {
-                push_dep(out, DepEntry {
-                    pkg: normalize_pkg(&pkg_name),
-                    version: ver.to_ascii_lowercase(),
-                    op: op.to_string(),
-                    line,
-                })?;
+                let norm_pn = normalize_pkg_bounded(&pkg_name)?;
+                push_dep_bounded(out, &norm_pn, &ver, op, line)?;
             }
         }
         key.clear();
@@ -1926,16 +2182,19 @@ fn extract_toml_deps(fname_low: &str, text: &str) -> io::Result<Vec<DepEntry>> {
         }
         if section == "[[package]]" {
             if let Some(nm) = extract_key_quoted_eq(code, "name") {
+                if nm.trim().len() > MAX_PKG_NAME_BYTES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("Manifest package name exceeds limit ({MAX_PKG_NAME_BYTES} bytes)"),
+                    ));
+                }
                 lock_pkg = nm;
             }
             if let Some(vm) = extract_key_quoted_eq(code, "version") {
                 if !lock_pkg.is_empty() {
-                    push_dep(&mut deps, DepEntry {
-                        pkg: normalize_pkg(&lock_pkg),
-                        version: vm.trim_start_matches(['v', 'V']).to_ascii_lowercase(),
-                        op: "==".to_string(),
-                        line: idx,
-                    })?;
+                    let norm_lp = normalize_pkg_bounded(&lock_pkg)?;
+                    push_dep_bounded(&mut deps, &norm_lp, vm.trim_start_matches(['v', 'V']), "==", idx)?;
+                    lock_pkg.clear();
                 }
             }
             continue;
@@ -1944,12 +2203,8 @@ fn extract_toml_deps(fname_low: &str, text: &str) -> io::Result<Vec<DepEntry>> {
             if let Some(vm) = extract_key_quoted_eq(code, "version") {
                 let (op, ver) = split_version_op(&vm);
                 if !ver.is_empty() && !matches!(op, "!=" | ">" | "<" | ">=") {
-                    push_dep(&mut deps, DepEntry {
-                        pkg: normalize_pkg(sec_pkg),
-                        version: ver.to_ascii_lowercase(),
-                        op: op.to_string(),
-                        line: idx,
-                    })?;
+                    let norm_sp = normalize_pkg_bounded(sec_pkg)?;
+                    push_dep_bounded(&mut deps, &norm_sp, &ver, op, idx)?;
                 }
             }
             continue;
@@ -1989,9 +2244,16 @@ fn extract_toml_deps(fname_low: &str, text: &str) -> io::Result<Vec<DepEntry>> {
             || section.ends_with(".build-dependencies");
         if is_dep_sec {
             if let Some((lhs, rhs)) = code.split_once('=') {
-                let pkg = lhs.trim().trim_matches(['"', '\'']);
+                let lhs_clean = lhs.trim().trim_matches(['"', '\'']);
+                let pkg = lhs_clean.strip_suffix(".version").unwrap_or(lhs_clean);
                 let rhs_s = rhs.trim();
                 if rhs_s.starts_with('{') {
+                    if pkg.len() > MAX_PKG_NAME_BYTES || rhs_s.len() > MAX_XML_BUF_BYTES {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("TOML inline dependency entry exceeds limit in {}", sanitize_log_field(fname_low)),
+                        ));
+                    }
                     in_inline_key = pkg.to_string();
                     in_inline_pkg = pkg.to_string();
                     in_inline_line = idx;
@@ -2008,14 +2270,16 @@ fn extract_toml_deps(fname_low: &str, text: &str) -> io::Result<Vec<DepEntry>> {
                         inline_depth = 0;
                     }
                 } else if let Some(val) = extract_first_quoted_value(rhs_s) {
+                    if val.len() > MAX_MANIFEST_SPEC_BYTES {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Manifest dependency spec exceeds {MAX_MANIFEST_SPEC_BYTES} bytes"),
+                        ));
+                    }
                     let (op, ver) = split_version_op(&val);
                     if !ver.is_empty() && !matches!(op, "!=" | ">" | "<" | ">=") {
-                        push_dep(&mut deps, DepEntry {
-                            pkg: normalize_pkg(pkg),
-                            version: ver.to_ascii_lowercase(),
-                            op: op.to_string(),
-                            line: idx,
-                        })?;
+                        let norm_p = normalize_pkg_bounded(pkg)?;
+                        push_dep_bounded(&mut deps, &norm_p, &ver, op, idx)?;
                     }
                 }
             }
@@ -2337,12 +2601,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                 }
                 if sl.contains("</dependency>") {
                     if !artifact.is_empty() && !version.is_empty() && !version.starts_with('$') {
-                        push_dep(&mut deps, DepEntry {
-                            pkg: normalize_pkg(&artifact),
-                            version: version.trim_start_matches(['v', 'V']).to_ascii_lowercase(),
-                            op: "==".to_string(),
-                            line: vline,
-                        })?;
+                        push_dep_bounded(&mut deps, &normalize_pkg_bounded(&artifact)?, version.trim_start_matches(['v', 'V']), "==", vline)?;
                     }
                     in_dep = false;
                     artifact.clear();
@@ -2364,11 +2623,14 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
             let code = strip_slash_comment_outside_quotes(raw);
             for q in extract_quoted_strings(code) {
                 let qs = q.trim();
-                let ql = qs.to_ascii_lowercase();
-                if ql.starts_with("http:") || ql.starts_with("https:") || qs.contains(' ') {
+                if qs.contains(' ') || qs.len() > MAX_MANIFEST_SPEC_BYTES {
                     continue;
                 }
-                let parts: Vec<&str> = qs.split(':').collect();
+                let ql = qs.to_ascii_lowercase();
+                if ql.starts_with("http:") || ql.starts_with("https:") {
+                    continue;
+                }
+                let parts: Vec<&str> = qs.splitn(5, ':').collect();
                 if (parts.len() == 3 || parts.len() == 4)
                     && !parts[1].is_empty()
                     && !parts[2].is_empty()
@@ -2380,12 +2642,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                         .trim_start_matches(['v', 'V'])
                         .trim();
                     if ver.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-                        push_dep(&mut deps, DepEntry {
-                            pkg: normalize_pkg(parts[1]),
-                            version: ver.to_ascii_lowercase(),
-                            op: "==".to_string(),
-                            line: idx,
-                        })?;
+                        push_dep_bounded(&mut deps, &normalize_pkg_bounded(parts[1])?, ver, "==", idx)?;
                     }
                 }
             }
@@ -2395,18 +2652,13 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
             ) {
                 let ver = vr.trim_start_matches(['v', 'V']).trim();
                 if ver.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-                    push_dep(&mut deps, DepEntry {
-                        pkg: normalize_pkg(&nm),
-                        version: ver.to_ascii_lowercase(),
-                        op: "==".to_string(),
-                        line: idx,
-                    })?;
+                    push_dep_bounded(&mut deps, &normalize_pkg_bounded(&nm)?, ver, "==", idx)?;
                 }
             }
         }
         return if deps.len() > MAX_MANIFEST_DEPS { Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"))) } else { Ok(deps) };
     }
-    if ext_low == "csproj" || matches!(fname_low, "directory.packages.props" | "packages.config") {
+    if matches!(ext_low, "csproj" | "fsproj" | "vbproj") || matches!(fname_low, "directory.packages.props" | "packages.config") {
         let mut tag_buf = String::new();
         let mut tag_line = 1usize;
         let mut cur_pkg = String::new();
@@ -2423,12 +2675,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                 if let Some(vr) = extract_xml_element_text(s, "version") {
                     let ver = vr.trim_start_matches(['v', 'V']).trim();
                     if !ver.is_empty() && !ver.starts_with('$') {
-                        push_dep(&mut deps, DepEntry {
-                            pkg: normalize_pkg(&cur_pkg),
-                            version: ver.to_ascii_lowercase(),
-                            op: "==".to_string(),
-                            line: idx,
-                        })?;
+                        push_dep_bounded(&mut deps, &normalize_pkg_bounded(&cur_pkg)?, ver, "==", idx)?;
                     }
                     cur_pkg.clear();
                 }
@@ -2452,12 +2699,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                         if let (Some(im), Some(vm)) = (&inc, &ver_attr) {
                             let ver = vm.trim_start_matches(['v', 'V']).trim();
                             if !ver.is_empty() && !ver.starts_with('$') {
-                                push_dep(&mut deps, DepEntry {
-                                    pkg: normalize_pkg(im),
-                                    version: ver.to_ascii_lowercase(),
-                                    op: "==".to_string(),
-                                    line: tag_line,
-                                })?;
+                                push_dep_bounded(&mut deps, &normalize_pkg_bounded(im)?, ver, "==", tag_line)?;
                             }
                         } else if let Some(im) = inc {
                             if !tag_buf.contains("/>") {
@@ -2480,12 +2722,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                         if let (Some(im), Some(vm)) = (&inc, &ver_attr) {
                             let ver = vm.trim_start_matches(['v', 'V']).trim();
                             if !ver.is_empty() && !ver.starts_with('$') {
-                                push_dep(&mut deps, DepEntry {
-                                    pkg: normalize_pkg(im),
-                                    version: ver.to_ascii_lowercase(),
-                                    op: "==".to_string(),
-                                    line: idx,
-                                })?;
+                                push_dep_bounded(&mut deps, &normalize_pkg_bounded(im)?, ver, "==", idx)?;
                             }
                         } else if let Some(im) = inc {
                             if !tag_txt.contains("/>") {
@@ -2493,6 +2730,12 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                             }
                         }
                     } else {
+                        if seg.len() > MAX_XML_BUF_BYTES {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                format!("XML tag exceeds {MAX_XML_BUF_BYTES} bytes in {}", sanitize_log_field(fname_low)),
+                            ));
+                        }
                         tag_buf = seg.to_string();
                         tag_line = idx;
                     }
@@ -2531,12 +2774,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                             .next()
                             .unwrap_or("")
                             .to_ascii_lowercase();
-                        push_dep(&mut deps, DepEntry {
-                            pkg: p.to_ascii_lowercase(),
-                            version: ver,
-                            op: "==".to_string(),
-                            line: idx,
-                        })?;
+                        push_dep_bounded(&mut deps, p.to_ascii_lowercase().as_str(), &ver, "==", idx)?;
                     }
                 }
             } else if in_req && !code.is_empty() {
@@ -2548,12 +2786,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                         .next()
                         .unwrap_or("")
                         .to_ascii_lowercase();
-                    push_dep(&mut deps, DepEntry {
-                        pkg: p.to_ascii_lowercase(),
-                        version: ver,
-                        op: "==".to_string(),
-                        line: idx,
-                    })?;
+                    push_dep_bounded(&mut deps, p.to_ascii_lowercase().as_str(), &ver, "==", idx)?;
                 }
             }
         }
@@ -2572,12 +2805,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                     .unwrap_or("")
                     .trim_start_matches(['v', 'V'])
                     .to_ascii_lowercase();
-                push_dep(&mut deps, DepEntry {
-                    pkg: p.to_ascii_lowercase(),
-                    version: ver,
-                    op: "==".to_string(),
-                    line: i + 1,
-                })?;
+                push_dep_bounded(&mut deps, p.to_ascii_lowercase().as_str(), &ver, "==", i + 1)?;
             }
         }
         return if deps.len() > MAX_MANIFEST_DEPS { Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"))) } else { Ok(deps) };
@@ -2588,12 +2816,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
             if let Some((p, v)) = match_gem_line(code) {
                 let (op, ver) = split_version_op(&v);
                 if !ver.is_empty() && !matches!(op, "!=" | ">" | "<" | ">=") {
-                    push_dep(&mut deps, DepEntry {
-                        pkg: normalize_pkg(&p),
-                        version: ver.to_ascii_lowercase(),
-                        op: op.to_string(),
-                        line: i + 1,
-                    })?;
+                    push_dep_bounded(&mut deps, &normalize_pkg_bounded(&p)?, &ver, op, i + 1)?;
                 }
             }
         }
@@ -2602,12 +2825,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
     if fname_low == "gemfile.lock" {
         for (i, raw) in lines.iter().enumerate() {
             if let Some((p, v)) = match_gemlock_line(raw) {
-                push_dep(&mut deps, DepEntry {
-                    pkg: normalize_pkg(&p),
-                    version: v.trim_start_matches(['v', 'V']).to_ascii_lowercase(),
-                    op: "==".to_string(),
-                    line: i + 1,
-                })?;
+                push_dep_bounded(&mut deps, &normalize_pkg_bounded(&p)?, v.trim_start_matches(['v', 'V']), "==", i + 1)?;
             }
         }
         return if deps.len() > MAX_MANIFEST_DEPS { Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"))) } else { Ok(deps) };
@@ -2636,12 +2854,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                 }
             } else if !cur_pkg.is_empty() && s.starts_with("version") {
                 if let Some(ver) = match_lock_version_line(s) {
-                    push_dep(&mut deps, DepEntry {
-                        pkg: normalize_pkg(&cur_pkg),
-                        version: ver,
-                        op: "==".to_string(),
-                        line: i + 1,
-                    })?;
+                    push_dep_bounded(&mut deps, &normalize_pkg_bounded(&cur_pkg)?, &ver, "==", i + 1)?;
                     cur_pkg.clear();
                 }
             }
@@ -2698,12 +2911,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
             };
             let ver = raw_ver.trim().trim_start_matches(['v', 'V']);
             if !pkg.is_empty() && ver.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-                push_dep(&mut deps, DepEntry {
-                    pkg: normalize_pkg(pkg),
-                    version: ver.to_ascii_lowercase(),
-                    op: "==".to_string(),
-                    line: i + 1,
-                })?;
+                push_dep_bounded(&mut deps, &normalize_pkg_bounded(pkg)?, ver, "==", i + 1)?;
             }
         }
         return if deps.len() > MAX_MANIFEST_DEPS { Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"))) } else { Ok(deps) };
@@ -2764,7 +2972,7 @@ fn run_compiled_rules_on_file(
     rel: &str,
     text: &str,
     is_workflow_target: bool,
-    findings: &mut Vec<GuardFinding>,
+    sink: &mut FindingSink<'_>,
     manifest_deps: Option<&[DepEntry]>,
     live_rules: &[LiveOverlayRule],
 ) -> io::Result<()> {
@@ -2813,15 +3021,7 @@ fn run_compiled_rules_on_file(
                 let mut hit_any = false;
                 for dep in deps {
                     if dep_matches_pin(dep, &parsed_n) {
-                        push_finding(findings, GuardFinding {
-                            rule_id: r_id.to_string(),
-                            level: r_level.to_string(),
-                            file_path: rel.to_string(),
-                            line: dep.line,
-                            message: r_msg.to_string(),
-                            remediation: r_rem.to_string(),
-                            estimated_monthly_savings_usd: if r_save > 0 { Some(r_save) } else { None },
-                        })?;
+                        sink.push_raw(r_id, r_level, rel, dep.line, r_msg, r_rem, if r_save > 0 { Some(r_save) } else { None })?;
                         hit_any = true;
                     }
                 }
@@ -2838,14 +3038,26 @@ fn run_compiled_rules_on_file(
     }
     let bounded_lines = split_universal_lines_bounded(text, MAX_FILE_LINES)?;
     let lower_text = text.to_ascii_lowercase();
-    live_line_rules.retain(|entry| {
-        if entry.2 == "secret_prefix" {
-            text.contains(entry.3)
-        } else {
-            lower_text.contains(&entry.3.to_ascii_lowercase())
-        }
-    });
-    if live_line_rules.is_empty() {
+    let prefiltered: Vec<_> = live_line_rules
+        .into_iter()
+        .filter_map(|entry| {
+            if entry.2 == "secret_prefix" {
+                if text.contains(entry.3) {
+                    Some((entry, String::new()))
+                } else {
+                    None
+                }
+            } else {
+                let nl = entry.3.to_ascii_lowercase();
+                if lower_text.contains(&nl) {
+                    Some((entry, nl))
+                } else {
+                    None
+                }
+            }
+        })
+        .collect();
+    if prefiltered.is_empty() {
         return Ok(());
     }
     let mut block_indent: Option<usize> = None;
@@ -2862,25 +3074,27 @@ fn run_compiled_rules_on_file(
         };
         let line_low = code_line.to_ascii_lowercase();
         let line_num = idx + 1;
-        for entry in &live_line_rules {
+        for (entry, needle_low) in &prefiltered {
             let (r_id, _r_scope, r_mkind, r_needle, r_min_tail, r_level, r_msg, r_rem, r_save) = *entry;
             let matched = if r_mkind == "secret_prefix" {
                 has_secret_prefix_match(raw_line, r_needle, r_min_tail)
             } else if r_mkind == "contains_ci_no_hash" {
-                !is_comment_only && line_low.contains(&r_needle.to_ascii_lowercase()) && !code_line.contains('#')
+                !is_comment_only && line_low.contains(needle_low.as_str()) && !code_line.contains('#')
+            } else if r_mkind == "token_ci" {
+                !is_comment_only && has_token_ci(&line_low, needle_low.as_str())
             } else {
-                !is_comment_only && line_low.contains(&r_needle.to_ascii_lowercase())
+                !is_comment_only && line_low.contains(needle_low.as_str())
             };
             if matched {
-                push_finding(findings, GuardFinding {
-                    rule_id: r_id.to_string(),
-                    level: r_level.to_string(),
-                    file_path: rel.to_string(),
-                    line: line_num,
-                    message: r_msg.to_string(),
-                    remediation: r_rem.to_string(),
-                    estimated_monthly_savings_usd: if r_save > 0 { Some(r_save) } else { None },
-                })?;
+                sink.push_raw(
+                    r_id,
+                    r_level,
+                    rel,
+                    line_num,
+                    r_msg,
+                    r_rem,
+                    if r_save > 0 { Some(r_save) } else { None },
+                )?;
             }
         }
     }
@@ -3408,7 +3622,7 @@ fn check_wrangler_file(
     path: &Path,
     rel: &str,
     raw_bytes: &[u8],
-    findings: &mut Vec<GuardFinding>,
+    sink: &mut FindingSink<'_>,
 ) -> io::Result<()> {
     let fname_cow = path
         .file_name()
@@ -3420,27 +3634,11 @@ fn check_wrangler_file(
     let lossy_raw = decode_scannable_bytes(raw_bytes);
     for (s_idx, s_line) in split_universal_lines_bounded(&lossy_raw, MAX_FILE_LINES)?.iter().enumerate() {
         if has_live_secret_pattern(s_line) {
-            push_finding(findings, GuardFinding {
-                rule_id: "SC-SEC-001".to_string(),
-                level: "error".to_string(),
-                file_path: rel.to_string(),
-                line: s_idx + 1,
-                message: "Hardcoded credential pattern detected in wrangler config.".to_string(),
-                remediation: "Move secrets to encrypted Worker secret bindings and rotate immediately.".to_string(),
-                estimated_monthly_savings_usd: None,
-            })?;
+            sink.push_raw("SC-SEC-001", "error", rel, s_idx + 1, "Hardcoded credential pattern detected in wrangler config.", "Move secrets to encrypted Worker secret bindings and rotate immediately.", None)?;
         }
     }
     if fname_low == "wrangler.toml" {
-        push_finding(findings, GuardFinding {
-            rule_id: "SC-CF-001".to_string(),
-            level: "warning".to_string(),
-            file_path: rel.to_string(),
-            line: 1,
-            message: "Legacy wrangler.toml configuration detected; Worker schemas target wrangler.jsonc.".to_string(),
-            remediation: "Migrate wrangler.toml to wrangler.jsonc with observability.traces.enabled=true and limits.cpu_ms.".to_string(),
-            estimated_monthly_savings_usd: None,
-        })?;
+        sink.push_raw("SC-CF-001", "warning", rel, 1, "Legacy wrangler.toml configuration detected; Worker schemas target wrangler.jsonc.", "Migrate wrangler.toml to wrangler.jsonc with observability.traces.enabled=true and limits.cpu_ms.", None)?;
         return Ok(());
     }
     if fname_low != "wrangler.jsonc" && fname_low != "wrangler.json" {
@@ -3452,15 +3650,8 @@ fn check_wrangler_file(
     let raw = match std::str::from_utf8(no_bom) {
         Ok(s) => s.to_string(),
         Err(_) => {
-            push_finding(findings, GuardFinding {
-                rule_id: "SC-CF-002".to_string(),
-                level: "error".to_string(),
-                file_path: rel.to_string(),
-                line: 1,
-                message: format!("Invalid UTF-8 encoding in wrangler config {fname_safe}."),
-                remediation: "Re-encode wrangler configuration as valid UTF-8 JSON/JSONC.".to_string(),
-                estimated_monthly_savings_usd: None,
-            })?;
+            sink.ensure_slot()?;
+sink.push_raw("SC-CF-002", "error", rel, 1, &format!("Invalid UTF-8 encoding in wrangler config {fname_safe}."), "Re-encode wrangler configuration as valid UTF-8 JSON/JSONC.", None)?;
             return Ok(());
         }
     };
@@ -3472,15 +3663,8 @@ fn check_wrangler_file(
     let parsed = match JsonParser::new(&clean).parse_root() {
         Ok(v) => v,
         Err(err) => {
-            push_finding(findings, GuardFinding {
-                rule_id: "SC-CF-002".to_string(),
-                level: "error".to_string(),
-                file_path: rel.to_string(),
-                line: err.line.max(1),
-                message: format!("Invalid JSON/JSONC syntax in {fname_safe}: {}", sanitize_log_field(&err.msg)),
-                remediation: "Fix malformed JSONC syntax and validate against Wrangler configuration schema.".to_string(),
-                estimated_monthly_savings_usd: None,
-            })?;
+            sink.ensure_slot()?;
+sink.push_raw("SC-CF-002", "error", rel, err.line.max(1), &format!("Invalid JSON/JSONC syntax in {fname_safe}: {}", sanitize_log_field(&err.msg)), "Fix malformed JSONC syntax and validate against Wrangler configuration schema.", None)?;
             return Ok(());
         }
     };
@@ -3488,15 +3672,8 @@ fn check_wrangler_file(
     let obj = match parsed {
         JsonVal::Obj(m) => m,
         _ => {
-            push_finding(findings, GuardFinding {
-                rule_id: "SC-CF-002".to_string(),
-                level: "error".to_string(),
-                file_path: rel.to_string(),
-                line: 1,
-                message: format!("{fname_safe} root must be a JSON object."),
-                remediation: "Replace top-level config with a JSON object.".to_string(),
-                estimated_monthly_savings_usd: None,
-            })?;
+            sink.ensure_slot()?;
+sink.push_raw("SC-CF-002", "error", rel, 1, &format!("{fname_safe} root must be a JSON object."), "Replace top-level config with a JSON object.", None)?;
             return Ok(());
         }
     };
@@ -3513,15 +3690,7 @@ fn check_wrangler_file(
         _ => false,
     };
     if !obs_ok {
-        push_finding(findings, GuardFinding {
-            rule_id: "SC-CF-002".to_string(),
-            level: "warning".to_string(),
-            file_path: rel.to_string(),
-            line: 1,
-            message: "Workers observability.enabled and observability.traces.enabled must both be true.".to_string(),
-            remediation: "Set observability.enabled=true and observability.traces.enabled=true in wrangler.jsonc.".to_string(),
-            estimated_monthly_savings_usd: None,
-        })?;
+        sink.push_raw("SC-CF-002", "warning", rel, 1, "Workers observability.enabled and observability.traces.enabled must both be true.", "Set observability.enabled=true and observability.traces.enabled=true in wrangler.jsonc.", None)?;
     }
 
     let cpu_ok = match obj.get("limits") {
@@ -3535,15 +3704,7 @@ fn check_wrangler_file(
         _ => false,
     };
     if !cpu_ok {
-        push_finding(findings, GuardFinding {
-            rule_id: "SC-CF-002".to_string(),
-            level: "warning".to_string(),
-            file_path: rel.to_string(),
-            line: 1,
-            message: "Missing or invalid limits.cpu_ms integer cap (1-30000) exposes Worker to runaway CPU billing loops.".to_string(),
-            remediation: "Set limits.cpu_ms (for example 500) in wrangler.jsonc.".to_string(),
-            estimated_monthly_savings_usd: None,
-        })?;
+        sink.push_raw("SC-CF-002", "warning", rel, 1, "Missing or invalid limits.cpu_ms integer cap (1-30000) exposes Worker to runaway CPU billing loops.", "Set limits.cpu_ms (for example 500) in wrangler.jsonc.", None)?;
     }
     Ok(())
 }
@@ -3784,7 +3945,80 @@ fn has_live_secret_pattern(line: &str) -> bool {
         .any(|w| &w[..PEM_A.len()] == PEM_A && &w[PEM_A.len()..] == PEM_B)
 }
 
-fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) -> io::Result<()> {
+fn has_token_ci(lower_line: &str, needle_low: &str) -> bool {
+    if needle_low.is_empty() {
+        return false;
+    }
+    let bytes = lower_line.as_bytes();
+    let mut start = 0usize;
+    while let Some(rel_idx) = lower_line[start..].find(needle_low) {
+        let idx = start + rel_idx;
+        if idx == 0 {
+            return true;
+        }
+        let prev = lower_line[..idx].chars().next_back().unwrap_or('\0');
+        if !(prev.is_alphanumeric() || prev == '_' || prev == '.') {
+            return true;
+        }
+        start = idx.saturating_add(1).min(bytes.len());
+    }
+    false
+}
+
+const UNTRUSTED_GHA_CONTEXTS: &[&str] = &[
+    "github.head_ref",
+    "github.event.issue.",
+    "github.event.pull_request.title",
+    "github.event.pull_request.body",
+    "github.event.pull_request.head.ref",
+    "github.event.pull_request.head.label",
+    "github.event.comment.",
+    "github.event.review.",
+    "github.event.review_comment.",
+    "github.event.discussion.",
+    "github.event.pages.",
+    "github.event.commits",
+    "github.event.head_commit.message",
+    "github.event.head_commit.author.",
+];
+
+fn has_untrusted_gha_expr(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    let mut pos = 0usize;
+    while let Some(rel_st) = low[pos..].find("${{") {
+        let st = pos + rel_st;
+        let after = st + 3;
+        let Some(rel_en) = low[after..].find("}}") else {
+            return false;
+        };
+        let en = after + rel_en;
+        let expr = &low[after..en];
+        if UNTRUSTED_GHA_CONTEXTS.iter().any(|ctx| expr.contains(ctx)) {
+            return true;
+        }
+        pos = en + 2;
+    }
+    false
+}
+
+fn extract_workflow_run_rhs(stripped: &str) -> Option<&str> {
+    let rest = if let Some(after_dash) = stripped.strip_prefix('-') {
+        let first = after_dash.as_bytes().first()?;
+        if !matches!(first, b' ' | b'\t') {
+            return None;
+        }
+        after_dash.trim_start()
+    } else {
+        stripped
+    };
+    if !rest.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("run")) {
+        return None;
+    }
+    let after_key = rest[3..].trim_start();
+    after_key.strip_prefix(':').map(|v| v.trim())
+}
+
+fn check_workflow_file(rel: &str, text: &str, sink: &mut FindingSink<'_>) -> io::Result<()> {
     let legacy_runners = ["ubuntu-18.04", "ubuntu-20.04", "macos-12"];
     let legacy_actions = [
         ["actions/checkout", "@v1"].concat(),
@@ -3821,103 +4055,60 @@ fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) 
     ];
 
     let mut block_indent: Option<usize> = None;
+    let mut in_run = false;
+    let mut run_indent = 0usize;
     for (idx, line) in split_universal_lines_bounded(text, MAX_FILE_LINES)?.iter().enumerate() {
         let lineno = idx + 1;
         let (code_part, next_block) = strip_workflow_yaml_comment(line, block_indent);
         block_indent = next_block;
         if has_live_secret_pattern(line) {
-            push_finding(findings, GuardFinding {
-                rule_id: "SC-SEC-001".to_string(),
-                level: "error".to_string(),
-                file_path: rel.to_string(),
-                line: lineno,
-                message: "Hardcoded credential pattern detected in workflow file.".to_string(),
-                remediation: "Move secrets into GitHub Repository Secrets and reference via ${{ secrets.* }}.".to_string(),
-                estimated_monthly_savings_usd: None,
-            })?;
+            sink.push_raw("SC-SEC-001", "error", rel, lineno, "Hardcoded credential pattern detected in workflow file.", "Move secrets into GitHub Repository Secrets and reference via ${{ secrets.* }}.", None)?;
         }
         if code_part.trim().is_empty() {
             continue;
         }
+        let indent = code_part.len() - code_part.trim_start_matches(' ').len();
+        let stripped = code_part.trim();
+        if let Some(rhs) = extract_workflow_run_rhs(stripped) {
+            if rhs.starts_with('|') || rhs.starts_with('>') {
+                in_run = true;
+                run_indent = indent;
+            } else {
+                in_run = false;
+                if has_untrusted_gha_expr(rhs) {
+                    sink.push_raw("SC-CI-003", "error", rel, lineno, "Untrusted GitHub event expression interpolated directly inside run: command.", "Bind untrusted event fields inside env: and read quoted shell variables in run:.", None)?;
+                }
+            }
+        } else if in_run {
+            if indent <= run_indent {
+                in_run = false;
+            } else if has_untrusted_gha_expr(code_part) {
+                sink.push_raw("SC-CI-003", "error", rel, lineno, "Untrusted GitHub event expression interpolated directly inside multiline run: block.", "Bind untrusted event fields inside env: and read quoted shell variables in run:.", None)?;
+            }
+        }
         let code_low = code_part.to_ascii_lowercase();
         if legacy_runners.iter().any(|r| code_low.contains(r)) {
-            push_finding(findings, GuardFinding {
-                rule_id: "SC-CI-001".to_string(),
-                level: "error".to_string(),
-                file_path: rel.to_string(),
-                line: lineno,
-                message: "Retired GitHub runner image detected (ubuntu-18.04, ubuntu-20.04, or macos-12).".to_string(),
-                remediation: "Upgrade runs-on to ubuntu-24.04.".to_string(),
-                estimated_monthly_savings_usd: None,
-            })?;
+            sink.push_raw("SC-CI-001", "error", rel, lineno, "Retired GitHub runner image detected (ubuntu-18.04, ubuntu-20.04, or macos-12).", "Upgrade runs-on to ubuntu-24.04.", None)?;
         }
         if let Some(rt) = using_node_runtime(code_part) {
             if matches!(rt, "node12" | "node16") {
-                push_finding(findings, GuardFinding {
-                    rule_id: "SC-CI-001".to_string(),
-                    level: "warning".to_string(),
-                    file_path: rel.to_string(),
-                    line: lineno,
-                    message: "Deprecated legacy GitHub Action runtime detected (using: node12/node16).".to_string(),
-                    remediation: "Upgrade action runtime to using: node24 or composite.".to_string(),
-                    estimated_monthly_savings_usd: None,
-                })?;
+                sink.push_raw("SC-CI-001", "warning", rel, lineno, "Deprecated legacy GitHub Action runtime detected (using: node12/node16).", "Upgrade action runtime to using: node24 or composite.", None)?;
             } else {
-                push_finding(findings, GuardFinding {
-                    rule_id: "SC-CI-002".to_string(),
-                    level: "warning".to_string(),
-                    file_path: rel.to_string(),
-                    line: lineno,
-                    message: "Deprecated Node-20 GitHub Action runtime detected (using: node20).".to_string(),
-                    remediation: "Upgrade action runtime to using: node24 or composite ahead of runner sunset.".to_string(),
-                    estimated_monthly_savings_usd: None,
-                })?;
+                sink.push_raw("SC-CI-002", "warning", rel, lineno, "Deprecated Node-20 GitHub Action runtime detected (using: node20).", "Upgrade action runtime to using: node24 or composite ahead of runner sunset.", None)?;
             }
         }
         if legacy_actions.iter().any(|a| code_low.contains(a.as_str())) {
-            push_finding(findings, GuardFinding {
-                rule_id: "SC-CI-001".to_string(),
-                level: "warning".to_string(),
-                file_path: rel.to_string(),
-                line: lineno,
-                message: "Deprecated legacy GitHub Action pin detected (Node 12/16 runtime sunset).".to_string(),
-                remediation: "Upgrade to v4+ action tags or pinned commit SHAs.".to_string(),
-                estimated_monthly_savings_usd: None,
-            })?;
+            sink.push_raw("SC-CI-001", "warning", rel, lineno, "Deprecated legacy GitHub Action pin detected (Node 12/16 runtime sunset).", "Upgrade to v4+ action tags or pinned commit SHAs.", None)?;
         } else if contains_uses_key(&code_low)
             && node20_actions.iter().any(|a| code_low.contains(a.as_str()))
         {
-            push_finding(findings, GuardFinding {
-                rule_id: "SC-CI-002".to_string(),
-                level: "warning".to_string(),
-                file_path: rel.to_string(),
-                line: lineno,
-                message: "Deprecated Node-20 GitHub Action pin detected ahead of runner sunset.".to_string(),
-                remediation: "Pin Node-24 compatible v7 action commit SHAs ahead of the Node-20 runner sunset.".to_string(),
-                estimated_monthly_savings_usd: None,
-            })?;
+            sink.push_raw("SC-CI-002", "warning", rel, lineno, "Deprecated Node-20 GitHub Action pin detected ahead of runner sunset.", "Pin Node-24 compatible v7 action commit SHAs ahead of the Node-20 runner sunset.", None)?;
         }
         if has_workflow_eol_python(code_part) {
-            push_finding(findings, GuardFinding {
-                rule_id: "SC-PY-001".to_string(),
-                level: "warning".to_string(),
-                file_path: rel.to_string(),
-                line: lineno,
-                message: "End-of-life Python version (<3.10) configured in GitHub workflow.".to_string(),
-                remediation: "Upgrade python-version to '3.14' or '3.13'.".to_string(),
-                estimated_monthly_savings_usd: None,
-            })?;
+            sink.push_raw("SC-PY-001", "warning", rel, lineno, "End-of-life Python version (<3.10) configured in GitHub workflow.", "Upgrade python-version to '3.14' or '3.13'.", None)?;
         }
         if contains_eol_node_ver(code_part) {
-            push_finding(findings, GuardFinding {
-                rule_id: "SC-NODE-001".to_string(),
-                level: "warning".to_string(),
-                file_path: rel.to_string(),
-                line: lineno,
-                message: "End-of-life Node.js version configured in GitHub workflow.".to_string(),
-                remediation: "Upgrade node-version to '22' or '24'.".to_string(),
-                estimated_monthly_savings_usd: None,
-            })?;
+            sink.push_raw("SC-NODE-001", "warning", rel, lineno, "End-of-life Node.js version configured in GitHub workflow.", "Upgrade node-version to '22' or '24'.", None)?;
         }
     }
     Ok(())
@@ -3927,7 +4118,7 @@ fn check_manifest_or_code_file(
     path: &Path,
     rel: &str,
     text: &str,
-    findings: &mut Vec<GuardFinding>,
+    sink: &mut FindingSink<'_>,
     manifest_deps: Option<&[DepEntry]>,
 ) -> io::Result<()> {
     let fname_cow = path
@@ -3960,8 +4151,8 @@ fn check_manifest_or_code_file(
     let is_manifest = is_manifest_filename(fname, &ext_low) || is_env_ver_file;
     let is_cve_manifest = is_cve_manifest_filename(fname, &ext_low);
     let is_config_sec_target = is_dot_env_or_vars_file(fname)
-        || matches!(fname_low.as_str(), ".ruby-version" | ".tool-versions")
-        || matches!(ext_low.as_str(), "tf" | "tfvars" | "hcl" | "yml" | "yaml");
+        || matches!(fname_low.as_str(), ".ruby-version" | ".tool-versions" | "netlify.toml" | "fly.toml" | "samconfig.toml")
+        || matches!(ext_low.as_str(), "tf" | "tfvars" | "hcl" | "bicep" | "yml" | "yaml" | "svg" | "html" | "htm" | "xml");
     let is_shell_sec_target = matches!(ext_low.as_str(), "sh" | "bash" | "zsh");
     let is_code_target = is_code_ext(&ext_low);
 
@@ -4000,15 +4191,8 @@ fn check_manifest_or_code_file(
                         is_colon_fb: false,
                     };
                     if dep_matches_pin(dep, &pr) {
-                        push_finding(findings, GuardFinding {
-                            rule_id: "SC-CVE-001".to_string(),
-                            level: "error".to_string(),
-                            file_path: rel.to_string(),
-                            line: dep.line,
-                            message: format!("Actively exploited dependency pin detected ({pin_label})."),
-                            remediation: (*cve_fix).to_string(),
-                            estimated_monthly_savings_usd: None,
-                        })?;
+                        sink.ensure_slot()?;
+sink.push_raw("SC-CVE-001", "error", rel, dep.line, &format!("Actively exploited dependency pin detected ({pin_label})."), cve_fix, None)?;
                         break;
                     }
                 }
@@ -4018,15 +4202,7 @@ fn check_manifest_or_code_file(
             let lineno = idx + 1;
             let lower = line.to_ascii_lowercase();
             if lower.contains(&legacy_mor_pkg) {
-                push_finding(findings, GuardFinding {
-                    rule_id: "SC-PAY-001".to_string(),
-                    level: "error".to_string(),
-                    file_path: rel.to_string(),
-                    line: lineno,
-                    message: "Sunsetting Merchant of Record dependency detected (terminates March 31, 2027).".to_string(),
-                    remediation: "Migrate billing integration to Polar.sh or Stripe Managed Payments.".to_string(),
-                    estimated_monthly_savings_usd: None,
-                })?;
+                sink.push_raw("SC-PAY-001", "error", rel, lineno, "Sunsetting Merchant of Record dependency detected (terminates March 31, 2027).", "Migrate billing integration to Polar.sh or Stripe Managed Payments.", None)?;
             }
             if fname_low == "pyproject.toml" {
                 let toml_code = strip_hash_comment_outside_quotes(line);
@@ -4037,15 +4213,7 @@ fn check_manifest_or_code_file(
                     let after_key = toml_code[pos + "requires-python".len()..].trim_start();
                     if let Some(val) = after_key.strip_prefix('=') {
                         if contains_eol_python_ver(val) {
-                            push_finding(findings, GuardFinding {
-                                rule_id: "SC-PY-001".to_string(),
-                                level: "warning".to_string(),
-                                file_path: rel.to_string(),
-                                line: lineno,
-                                message: "End-of-life Python floor (<3.10) declared in pyproject.toml.".to_string(),
-                                remediation: "Raise requires-python to >=3.11.".to_string(),
-                                estimated_monthly_savings_usd: None,
-                            })?;
+                            sink.push_raw("SC-PY-001", "warning", rel, lineno, "End-of-life Python floor (<3.10) declared in pyproject.toml.", "Raise requires-python to >=3.11.", None)?;
                             break;
                         }
                     }
@@ -4053,53 +4221,21 @@ fn check_manifest_or_code_file(
                 }
             }
             if fname_low.starts_with("requirements") && is_eol_python_requirements_line(&lower) {
-                push_finding(findings, GuardFinding {
-                    rule_id: "SC-PY-001".to_string(),
-                    level: "warning".to_string(),
-                    file_path: rel.to_string(),
-                    line: lineno,
-                    message: "End-of-life Python pin (<3.10) declared in requirements.".to_string(),
-                    remediation: "Upgrade Python target to >=3.11.".to_string(),
-                    estimated_monthly_savings_usd: None,
-                })?;
+                sink.push_raw("SC-PY-001", "warning", rel, lineno, "End-of-life Python pin (<3.10) declared in requirements.", "Upgrade Python target to >=3.11.", None)?;
             }
             if (fname_low == ".python-version" && is_eol_python_version_file_line(line))
                 || (is_dockerfile && contains_eol_python_prefix(&lower, "python:3"))
             {
-                push_finding(findings, GuardFinding {
-                    rule_id: "SC-PY-001".to_string(),
-                    level: "warning".to_string(),
-                    file_path: rel.to_string(),
-                    line: lineno,
-                    message: "End-of-life Python floor (<3.10) declared in manifest.".to_string(),
-                    remediation: "Raise Python version floor to >=3.11.".to_string(),
-                    estimated_monthly_savings_usd: None,
-                })?;
+                sink.push_raw("SC-PY-001", "warning", rel, lineno, "End-of-life Python floor (<3.10) declared in manifest.", "Raise Python version floor to >=3.11.", None)?;
             }
             if (matches!(fname_low.as_str(), ".nvmrc" | ".node-version")
                 && is_eol_node_file_line(line))
                 || (is_dockerfile && contains_eol_node_ver(line))
             {
-                push_finding(findings, GuardFinding {
-                    rule_id: "SC-NODE-001".to_string(),
-                    level: "warning".to_string(),
-                    file_path: rel.to_string(),
-                    line: lineno,
-                    message: "End-of-life Node.js runtime referenced in manifest.".to_string(),
-                    remediation: "Upgrade Node.js runtime to active LTS (>=22).".to_string(),
-                    estimated_monthly_savings_usd: None,
-                })?;
+                sink.push_raw("SC-NODE-001", "warning", rel, lineno, "End-of-life Node.js runtime referenced in manifest.", "Upgrade Node.js runtime to active LTS (>=22).", None)?;
             }
             if has_live_secret_pattern(line) {
-                push_finding(findings, GuardFinding {
-                    rule_id: "SC-SEC-001".to_string(),
-                    level: "error".to_string(),
-                    file_path: rel.to_string(),
-                    line: lineno,
-                    message: "Hardcoded credential pattern detected in manifest.".to_string(),
-                    remediation: "Remove secret from committed file and rotate immediately.".to_string(),
-                    estimated_monthly_savings_usd: None,
-                })?;
+                sink.push_raw("SC-SEC-001", "error", rel, lineno, "Hardcoded credential pattern detected in manifest.", "Remove secret from committed file and rotate immediately.", None)?;
             }
         }
         if !is_code_target {
@@ -4110,15 +4246,7 @@ fn check_manifest_or_code_file(
     if is_config_sec_target {
         for (idx, line) in lines.iter().enumerate() {
             if has_live_secret_pattern(line) {
-                push_finding(findings, GuardFinding {
-                    rule_id: "SC-SEC-001".to_string(),
-                    level: "error".to_string(),
-                    file_path: rel.to_string(),
-                    line: idx + 1,
-                    message: "Hardcoded credential pattern detected in manifest.".to_string(),
-                    remediation: "Remove secret from committed file and rotate immediately.".to_string(),
-                    estimated_monthly_savings_usd: None,
-                })?;
+                sink.push_raw("SC-SEC-001", "error", rel, idx + 1, "Hardcoded credential pattern detected in manifest.", "Remove secret from committed file and rotate immediately.", None)?;
             }
         }
         return Ok(());
@@ -4128,15 +4256,7 @@ fn check_manifest_or_code_file(
         for (idx, line) in lines.iter().enumerate() {
             let lineno = idx + 1;
             if has_live_secret_pattern(line) {
-                push_finding(findings, GuardFinding {
-                    rule_id: "SC-SEC-001".to_string(),
-                    level: "error".to_string(),
-                    file_path: rel.to_string(),
-                    line: lineno,
-                    message: "Hardcoded credential pattern detected in source code.".to_string(),
-                    remediation: "Load secrets exclusively from environment variables or Worker secret bindings.".to_string(),
-                    estimated_monthly_savings_usd: None,
-                })?;
+                sink.push_raw("SC-SEC-001", "error", rel, lineno, "Hardcoded credential pattern detected in source code.", "Load secrets exclusively from environment variables or Worker secret bindings.", None)?;
             }
             if is_shell_sec_target
                 || line_is_non_code_comment(line.trim_start(), fname, &ext_low)
@@ -4145,26 +4265,10 @@ fn check_manifest_or_code_file(
             }
             let line_low = line.to_ascii_lowercase();
             if line_low.contains(&legacy_mor_host) {
-                push_finding(findings, GuardFinding {
-                    rule_id: "SC-PAY-001".to_string(),
-                    level: "error".to_string(),
-                    file_path: rel.to_string(),
-                    line: lineno,
-                    message: "Sunsetting LemonSqueezy API endpoint referenced in code.".to_string(),
-                    remediation: "Migrate billing API endpoints to Polar.sh or Stripe Managed Payments.".to_string(),
-                    estimated_monthly_savings_usd: None,
-                })?;
+                sink.push_raw("SC-PAY-001", "error", rel, lineno, "Sunsetting LemonSqueezy API endpoint referenced in code.", "Migrate billing API endpoints to Polar.sh or Stripe Managed Payments.", None)?;
             }
             if retired_models.iter().any(|m| line_low.contains(m)) {
-                push_finding(findings, GuardFinding {
-                    rule_id: "SC-AI-001".to_string(),
-                    level: "error".to_string(),
-                    file_path: rel.to_string(),
-                    line: lineno,
-                    message: "Retired or legacy high-cost AI model identifier referenced in code.".to_string(),
-                    remediation: "Migrate to deepseek-v3, gpt-4.1-mini, or gemini-2.5-flash (see StackCaliper benchmarks).".to_string(),
-                    estimated_monthly_savings_usd: Some(42),
-                })?;
+                sink.push_raw("SC-AI-001", "error", rel, lineno, "Retired or legacy high-cost AI model identifier referenced in code.", "Migrate to deepseek-v3, gpt-4.1-mini, or gemini-2.5-flash (see StackCaliper benchmarks).", Some(42))?;
             }
         }
     }
@@ -4365,10 +4469,11 @@ fn glob_match_iter(pat_str: &str, text_str: &str) -> bool {
     let pn = pat.len();
     let tn = text.len();
     let mut dp = vec![false; tn + 1];
+    let mut ndp = vec![false; tn + 1];
     dp[0] = true;
     let mut pi = 0usize;
     while pi < pn {
-        let mut ndp = vec![false; tn + 1];
+        ndp.fill(false);
         if pi + 2 < pn && pat[pi] == '*' && pat[pi + 1] == '*' && pat[pi + 2] == '/' {
             let mut acc = false;
             for ti in 0..=tn {
@@ -4436,7 +4541,7 @@ fn glob_match_iter(pat_str: &str, text_str: &str) -> bool {
             }
             pi += 1;
         }
-        dp = ndp;
+        std::mem::swap(&mut dp, &mut ndp);
     }
     dp[tn]
 }
@@ -4504,6 +4609,7 @@ struct GitRepoState {
     tracked_files: BTreeSet<String>,
     tracked_dirs: BTreeSet<String>,
     gi_cache: BTreeMap<String, Option<Rc<[GitignoreRule]>>>,
+    gi_total_rules: usize,
     dir_ignore_cache: BTreeMap<String, bool>,
 }
 
@@ -4516,12 +4622,16 @@ impl GitRepoState {
             tracked_files,
             tracked_dirs,
             gi_cache: BTreeMap::new(),
+            gi_total_rules: 0,
             dir_ignore_cache: BTreeMap::new(),
         })
     }
 
     fn load_rules_for_dir(&mut self, gi_dir_rel: &str) -> Option<Rc<[GitignoreRule]>> {
         if !self.gi_cache.contains_key(gi_dir_rel) {
+            if self.gi_cache.len() >= MAX_GITIGNORE_CACHE_FILES {
+                return None;
+            }
             let gi_path = if gi_dir_rel.is_empty() {
                 self.repo_root.join(".gitignore")
             } else {
@@ -4545,9 +4655,10 @@ impl GitRepoState {
                                     rules.push(r);
                                 }
                             }
-                            if overflow {
+                            if overflow || self.gi_total_rules.saturating_add(rules.len()) > MAX_GITIGNORE_TOTAL_RULES {
                                 None
                             } else {
+                                self.gi_total_rules += rules.len();
                                 Some(Rc::from(rules))
                             }
                         }
@@ -4643,7 +4754,7 @@ fn scan_single_file(
     read_path: &Path,
     logical_path: &Path,
     rel: &str,
-    findings: &mut Vec<GuardFinding>,
+    sink: &mut FindingSink<'_>,
     force_content_wf: bool,
     total_bytes: Option<&AtomicUsize>,
     live_rules: &[LiveOverlayRule],
@@ -4687,8 +4798,8 @@ fn scan_single_file(
         fname_low.as_str(),
         "wrangler.toml" | "wrangler.jsonc" | "wrangler.json"
     ) {
-        check_wrangler_file(logical_path, rel, &raw_bytes, findings)?;
-        run_compiled_rules_on_file(logical_path, rel, &text, false, findings, None, live_rules)?;
+        check_wrangler_file(logical_path, rel, &raw_bytes, sink)?;
+        run_compiled_rules_on_file(logical_path, rel, &text, false, sink, None, live_rules)?;
         return Ok(());
     }
     let mut is_wf = is_workflow_or_action_path(logical_path);
@@ -4697,23 +4808,29 @@ fn scan_single_file(
             || (text.contains("on:") && text.contains("jobs:"));
     }
     if is_wf {
-        check_workflow_file(rel, &text, findings)?;
-        run_compiled_rules_on_file(logical_path, rel, &text, true, findings, None, live_rules)?;
+        check_workflow_file(rel, &text, sink)?;
+        run_compiled_rules_on_file(logical_path, rel, &text, true, sink, None, live_rules)?;
     } else {
         let deps = if is_manifest_filename(fname, &ext_low) {
             Some(extract_manifest_dependencies(&fname_low, &ext_low, &text)?)
         } else {
             None
         };
-        check_manifest_or_code_file(logical_path, rel, &text, findings, deps.as_deref())?;
-        run_compiled_rules_on_file(logical_path, rel, &text, false, findings, deps.as_deref(), live_rules)?;
+        check_manifest_or_code_file(logical_path, rel, &text, sink, deps.as_deref())?;
+        run_compiled_rules_on_file(logical_path, rel, &text, false, sink, deps.as_deref(), live_rules)?;
     }
     Ok(())
 }
 
+enum WorkerFileResult {
+    Done(Vec<GuardFinding>),
+    Deferred,
+    Err(io::Error),
+}
+
 struct FileScanOutcome {
     idx: usize,
-    result: io::Result<Vec<GuardFinding>>,
+    result: WorkerFileResult,
 }
 
 fn parse_pos_usize_env(name: &str) -> Option<usize> {
@@ -4765,12 +4882,16 @@ fn scan_candidates_with_workers_and_live(
     if workers <= 1 || scannable.len() < 4 {
         let mut out = Vec::new();
         for (read_path, logical_path, rel) in scannable {
-            scan_single_file(read_path, logical_path, rel, &mut out, false, Some(&total_bytes), live_rules)?;
+            let mut sink = FindingSink::new(&mut out, None);
+            scan_single_file(read_path, logical_path, rel, &mut sink, false, Some(&total_bytes), live_rules)?;
         }
         return Ok(out);
     }
     let next_idx = AtomicUsize::new(0);
     let abort_idx = AtomicUsize::new(usize::MAX);
+    let global_findings = AtomicUsize::new(0);
+    let committed_findings = AtomicUsize::new(0);
+    let max_committed_idx = AtomicUsize::new(0);
     let mut outcomes: Vec<FileScanOutcome> = std::thread::scope(|scope| -> io::Result<Vec<FileScanOutcome>> {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
@@ -4778,17 +4899,41 @@ fn scan_candidates_with_workers_and_live(
                     let mut local = Vec::new();
                     loop {
                         let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                        if idx >= scannable.len() || idx >= abort_idx.load(Ordering::Relaxed) {
+                        if idx >= scannable.len() || idx >= abort_idx.load(Ordering::SeqCst) {
                             break;
                         }
                         let (read_path, logical_path, rel) = &scannable[idx];
                         let mut file_findings = Vec::new();
-                        let res = scan_single_file(read_path, logical_path, rel, &mut file_findings, false, Some(&total_bytes), live_rules)
-                            .map(|()| file_findings);
-                        if res.is_err() {
-                            abort_idx.fetch_min(idx, Ordering::Relaxed);
+                        let mut sink = FindingSink::new(&mut file_findings, Some(&global_findings));
+                        let scan_res = scan_single_file(read_path, logical_path, rel, &mut sink, false, Some(&total_bytes), live_rules);
+                        let deferred = sink.deferred_by_global;
+                        if deferred {
+                            let freed = file_findings.len();
+                            drop(file_findings);
+                            if freed > 0 {
+                                global_findings.fetch_sub(freed, Ordering::Relaxed);
+                            }
+                            local.push(FileScanOutcome { idx, result: WorkerFileResult::Deferred });
+                        } else if let Err(err) = scan_res {
+                            let freed = file_findings.len();
+                            drop(file_findings);
+                            if freed > 0 {
+                                global_findings.fetch_sub(freed, Ordering::Relaxed);
+                            }
+                            abort_idx.fetch_min(idx, Ordering::SeqCst);
+                            local.push(FileScanOutcome { idx, result: WorkerFileResult::Err(err) });
+                        } else {
+                            let k = file_findings.len();
+                            if k > 0 {
+                                max_committed_idx.fetch_max(idx, Ordering::SeqCst);
+                                let prev_c = committed_findings.fetch_add(k, Ordering::SeqCst);
+                                if prev_c.saturating_add(k) > MAX_FINDINGS {
+                                    let cutoff = max_committed_idx.load(Ordering::SeqCst).saturating_add(1);
+                                    abort_idx.fetch_min(cutoff, Ordering::SeqCst);
+                                }
+                            }
+                            local.push(FileScanOutcome { idx, result: WorkerFileResult::Done(file_findings) });
                         }
-                        local.push(FileScanOutcome { idx, result: res });
                     }
                     local
                 })
@@ -4800,7 +4945,7 @@ fn scan_candidates_with_workers_and_live(
             match h.join() {
                 Ok(chunk) => merged.extend(chunk),
                 Err(_) => {
-                    abort_idx.store(0, Ordering::Relaxed);
+                    abort_idx.store(0, Ordering::SeqCst);
                     if join_err.is_none() {
                         join_err = Some(io::Error::other("Guard worker thread panicked"));
                     }
@@ -4815,8 +4960,18 @@ fn scan_candidates_with_workers_and_live(
     outcomes.sort_by_key(|o| o.idx);
     let mut out = Vec::new();
     for item in outcomes {
-        for f in item.result? {
-            push_finding(&mut out, f)?;
+        match item.result {
+            WorkerFileResult::Done(vec) => {
+                for f in vec {
+                    push_finding(&mut out, f)?;
+                }
+            }
+            WorkerFileResult::Err(err) => return Err(err),
+            WorkerFileResult::Deferred => {
+                let (read_path, logical_path, rel) = &scannable[item.idx];
+                let mut seq_sink = FindingSink::new(&mut out, None);
+                scan_single_file(read_path, logical_path, rel, &mut seq_sink, false, None, live_rules)?;
+            }
         }
     }
     Ok(out)
@@ -4875,7 +5030,7 @@ pub fn scan_repository_with_live_rules(
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "target".to_string());
-        scan_single_file(&root, &root, &rel, &mut findings, true, None, live_rules)?;
+        { let mut sink = FindingSink::new(&mut findings, None); scan_single_file(&root, &root, &rel, &mut sink, true, None, live_rules)?; }
     } else {
         let mut git_state = GitRepoState::load(&root);
         let mut candidates: Vec<(PathBuf, PathBuf, String)> = Vec::new();
@@ -5132,7 +5287,7 @@ fn json_escape(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            '#' if prev == '#' => out.push_str("\\u0023"),
+            '#' => out.push_str("\\u0023"),
             ':' if prev == ':' => out.push_str("\\u003a"),
             _ if code < 0x20
                 || (0x7F..=0x9F).contains(&code)
@@ -5193,7 +5348,7 @@ pub fn compute_risk_summary_with_live_rules(
             "advisories" => 1,
             "ai_cost_drift" => 1,
             "eol_sunsets" => 3,
-            "iac_ci_security" => 4,
+            "iac_ci_security" => 5,
             "secrets_credentials" => 1,
             _ => 0,
         };
@@ -5368,7 +5523,7 @@ pub fn findings_to_markdown_with_live_rules(
         out.push_str("All checks passed with zero findings.\n");
         return out;
     }
-    out.push_str("### Findings & Per-Finding Points\n\n| Severity | Points | Rule | Location | Summary | Recommended Fix |\n| :--- | ---: | :--- | :--- | :--- | :--- |\n");
+    out.push_str("### Findings & Per-Finding Points\n\n| Severity | Points | Rule | CWE / Taxonomy | Location | Summary | Recommended Fix |\n| :--- | ---: | :--- | :--- | :--- | :--- | :--- |\n");
     for f in findings.iter().take(MAX_MARKDOWN_FINDINGS) {
         let pts = finding_points(&f.level);
         let sev_tag = match f.level.as_str() {
@@ -5381,12 +5536,21 @@ pub fn findings_to_markdown_with_live_rules(
         let loc = sanitize_md_cell(&f.file_path);
         let rid = sanitize_md_cell(&f.rule_id);
         let lvl = sanitize_md_cell(&f.level.to_ascii_uppercase());
+        let cmeta = resolve_cwe_meta_with_live(&f.rule_id, finding_category(&f.rule_id), &f.level, live_rules);
+        let prim_cwe = cmeta.cwe_ids.first().map(String::as_str).unwrap_or("CWE-693");
+        let prim_ow = cmeta.owasp_ids.first().map(String::as_str).unwrap_or("");
+        let tax_cell = if prim_ow.is_empty() {
+            format!("`{}`", sanitize_md_cell(prim_cwe))
+        } else {
+            format!("`{}` `{}`", sanitize_md_cell(prim_cwe), sanitize_md_cell(prim_ow))
+        };
         out.push_str(&format!(
-            "| `{} {}` | +{} | `{}` | `{}:{}` | {} | {} |\n",
+            "| `{} {}` | +{} | `{}` | {} | `{}:{}` | {} | {} |\n",
             sev_tag,
             lvl,
             pts,
             rid,
+            tax_cell,
             loc,
             f.line,
             msg,
@@ -5430,14 +5594,21 @@ pub fn findings_to_json_with_live_rules(
             None => "null".to_string(),
         };
         let pts = finding_points(&f.level);
-        let cat_json = json_escape(finding_category(&f.rule_id));
+        let cat_str = finding_category(&f.rule_id);
+        let cwe_meta = resolve_cwe_meta_with_live(&f.rule_id, cat_str, &f.level, live_rules);
+        let cat_json = json_escape(cat_str);
+        let cwes_json = format_json_str_array(&cwe_meta.cwe_ids);
+        let owasp_json = format_json_str_array(&cwe_meta.owasp_ids);
+        let sev_json = json_escape(&cwe_meta.security_severity);
         let path_json = json_escape(&f.file_path);
+        debug_assert!(!path_json.contains('#') && !path_json.contains("::"));
         let level_json = json_escape(&f.level);
         let msg_json = json_escape(&f.message);
         let fix_json = json_escape(&f.remediation);
         let rule_json = json_escape(&f.rule_id);
         let mut obj = String::from("    {\n");
         obj.push_str(&format!("      \"category\": {cat_json},\n"));
+        obj.push_str(&format!("      \"cwe_ids\": {cwes_json},\n"));
         obj.push_str(&format!(
             "      \"estimated_monthly_savings_usd\": {savings},\n"
         ));
@@ -5445,9 +5616,11 @@ pub fn findings_to_json_with_live_rules(
         obj.push_str(&format!("      \"level\": {level_json},\n"));
         obj.push_str(&format!("      \"line\": {},\n", f.line));
         obj.push_str(&format!("      \"message\": {msg_json},\n"));
+        obj.push_str(&format!("      \"owasp_ids\": {owasp_json},\n"));
         obj.push_str(&format!("      \"points\": {pts},\n"));
         obj.push_str(&format!("      \"remediation\": {fix_json},\n"));
-        obj.push_str(&format!("      \"rule_id\": {rule_json}\n"));
+        obj.push_str(&format!("      \"rule_id\": {rule_json},\n"));
+        obj.push_str(&format!("      \"security_severity\": {sev_json}\n"));
         obj.push_str("    }");
         items.push(obj);
     }
@@ -5480,6 +5653,250 @@ pub fn findings_to_json_with_live_rules(
     )
 }
 
+pub struct RuleCweMeta {
+    pub cwe_ids: &'static [&'static str],
+    pub owasp_ids: &'static [&'static str],
+    pub security_severity: &'static str,
+    pub help_uri: &'static str,
+}
+
+struct OwnedRuleCweMeta {
+    cwe_ids: Vec<String>,
+    owasp_ids: Vec<String>,
+    security_severity: String,
+    help_uri: String,
+}
+
+fn sarif_level(level: &str) -> &'static str {
+    let low = level.trim();
+    if low.eq_ignore_ascii_case("error") {
+        "error"
+    } else if low.eq_ignore_ascii_case("warning") {
+        "warning"
+    } else {
+        "note"
+    }
+}
+
+fn format_sarif_cwe_tag(cid: &str) -> String {
+    let upper = cid.trim().to_ascii_uppercase();
+    if let Some(rest) = upper.strip_prefix("CWE-") {
+        if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+            if let Ok(num) = rest.parse::<u32>() {
+                return format!("external/cwe/cwe-{num:03}");
+            }
+        }
+    }
+    format!("external/cwe/{}", upper.to_ascii_lowercase())
+}
+
+fn cwe_help_uri(cid: &str) -> String {
+    let upper = cid.trim().to_ascii_uppercase();
+    if let Some(rest) = upper.strip_prefix("CWE-") {
+        if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+            if let Ok(num) = rest.parse::<u32>() {
+                return format!("https://cwe.mitre.org/data/definitions/{num}.html");
+            }
+        }
+    }
+    "https://cwe.mitre.org/data/definitions/693.html".to_string()
+}
+
+pub fn rule_cwe_metadata(rule_id: &str, category: &str, level: &str) -> RuleCweMeta {
+    if let Ok(idx) = COMPILED_RULE_CWE_META.binary_search_by_key(&rule_id, |row| row.0) {
+        let row = COMPILED_RULE_CWE_META[idx];
+        return RuleCweMeta {
+            cwe_ids: row.1,
+            owasp_ids: row.2,
+            security_severity: row.3,
+            help_uri: row.4,
+        };
+    }
+    if rule_id == "SC-CI-003" {
+        return RuleCweMeta {
+            cwe_ids: &["CWE-78", "CWE-94"],
+            owasp_ids: &["OWASP-A05:2025", "CICD-SEC-4"],
+            security_severity: "9.3",
+            help_uri: "https://cwe.mitre.org/data/definitions/78.html",
+        };
+    }
+    if rule_id == "SC-CF-001" {
+        return RuleCweMeta {
+            cwe_ids: &["CWE-1188"],
+            owasp_ids: &["OWASP-A02:2025"],
+            security_severity: "6.8",
+            help_uri: "https://cwe.mitre.org/data/definitions/1188.html",
+        };
+    }
+    if rule_id == "SC-CF-002" {
+        return RuleCweMeta {
+            cwe_ids: &["CWE-770", "CWE-400", "CWE-778"],
+            owasp_ids: &["OWASP-A02:2025", "OWASP-A09:2025"],
+            security_severity: "8.6",
+            help_uri: "https://cwe.mitre.org/data/definitions/770.html",
+        };
+    }
+    if rule_id.starts_with("SC-CRED-") || rule_id.starts_with("SC-SEC-") || rule_id.starts_with("SC-LIVE-CRED-") {
+        return RuleCweMeta {
+            cwe_ids: &["CWE-798", "CWE-540", "CWE-312"],
+            owasp_ids: &["OWASP-A07:2025", "CICD-SEC-6"],
+            security_severity: "9.8",
+            help_uri: "https://cwe.mitre.org/data/definitions/798.html",
+        };
+    }
+    if rule_id.starts_with("SC-CVE-") || rule_id.starts_with("SC-ADV-") || rule_id.starts_with("SC-LIVE-ADV-") {
+        return RuleCweMeta {
+            cwe_ids: &["CWE-1395", "CWE-1104"],
+            owasp_ids: &["OWASP-A03:2025", "CICD-SEC-3"],
+            security_severity: if level == "error" { "9.3" } else { "7.0" },
+            help_uri: "https://cwe.mitre.org/data/definitions/1395.html",
+        };
+    }
+    if rule_id.starts_with("SC-EOL-") || rule_id.starts_with("SC-PY-") || rule_id.starts_with("SC-NODE-") || rule_id.starts_with("SC-PAY-") || rule_id.starts_with("SC-LIVE-EOL-") {
+        return RuleCweMeta {
+            cwe_ids: &["CWE-1104", "CWE-1395"],
+            owasp_ids: &["OWASP-A03:2025", "OWASP-A06:2025"],
+            security_severity: if level == "error" { "8.0" } else { "5.8" },
+            help_uri: "https://cwe.mitre.org/data/definitions/1104.html",
+        };
+    }
+    if rule_id.starts_with("SC-AI-") || rule_id.starts_with("SC-MODEL-") || rule_id.starts_with("SC-LIVE-MODEL-") {
+        return RuleCweMeta {
+            cwe_ids: &["CWE-770", "CWE-1104"],
+            owasp_ids: &["OWASP-LLM10:2025", "OWASP-A06:2025"],
+            security_severity: "4.8",
+            help_uri: "https://cwe.mitre.org/data/definitions/770.html",
+        };
+    }
+    if rule_id.starts_with("SC-CI-") || rule_id.starts_with("SC-CF-") {
+        return RuleCweMeta {
+            cwe_ids: &["CWE-693", "CWE-829", "CWE-1188"],
+            owasp_ids: &["OWASP-A02:2025", "CICD-SEC-2"],
+            security_severity: if level == "error" { "8.2" } else { "6.0" },
+            help_uri: "https://cwe.mitre.org/data/definitions/693.html",
+        };
+    }
+    match category {
+        "secrets_credentials" => RuleCweMeta {
+            cwe_ids: &["CWE-798", "CWE-312"],
+            owasp_ids: &["OWASP-A07:2025"],
+            security_severity: "9.8",
+            help_uri: "https://cwe.mitre.org/data/definitions/798.html",
+        },
+        "advisories" => RuleCweMeta {
+            cwe_ids: &["CWE-1395", "CWE-1104"],
+            owasp_ids: &["OWASP-A03:2025"],
+            security_severity: "8.8",
+            help_uri: "https://cwe.mitre.org/data/definitions/1395.html",
+        },
+        "eol_sunsets" => RuleCweMeta {
+            cwe_ids: &["CWE-1104"],
+            owasp_ids: &["OWASP-A03:2025"],
+            security_severity: "5.8",
+            help_uri: "https://cwe.mitre.org/data/definitions/1104.html",
+        },
+        "ai_cost_drift" => RuleCweMeta {
+            cwe_ids: &["CWE-770"],
+            owasp_ids: &["OWASP-LLM10:2025"],
+            security_severity: "4.8",
+            help_uri: "https://cwe.mitre.org/data/definitions/770.html",
+        },
+        _ => RuleCweMeta {
+            cwe_ids: &["CWE-693", "CWE-1188"],
+            owasp_ids: &["OWASP-A02:2025"],
+            security_severity: if level == "error" { "9.0" } else if level == "warning" { "6.5" } else { "3.5" },
+            help_uri: "https://cwe.mitre.org/data/definitions/693.html",
+        },
+    }
+}
+
+fn resolve_cwe_meta_with_live(
+    rule_id: &str,
+    category: &str,
+    level: &str,
+    live_rules: &[LiveOverlayRule],
+) -> OwnedRuleCweMeta {
+    if let Some(lr) = live_rules.iter().find(|r| r.id == rule_id && !r.cwe_ids.is_empty()) {
+        let base = rule_cwe_metadata(rule_id, category, level);
+        let owasps = if !lr.owasp_ids.is_empty() {
+            lr.owasp_ids.clone()
+        } else {
+            base.owasp_ids.iter().map(|s| (*s).to_string()).collect()
+        };
+        return OwnedRuleCweMeta {
+            cwe_ids: lr.cwe_ids.clone(),
+            owasp_ids: owasps,
+            security_severity: base.security_severity.to_string(),
+            help_uri: cwe_help_uri(&lr.cwe_ids[0]),
+        };
+    }
+    let m = rule_cwe_metadata(rule_id, category, level);
+    OwnedRuleCweMeta {
+        cwe_ids: m.cwe_ids.iter().map(|s| (*s).to_string()).collect(),
+        owasp_ids: m.owasp_ids.iter().map(|s| (*s).to_string()).collect(),
+        security_severity: m.security_severity.to_string(),
+        help_uri: m.help_uri.to_string(),
+    }
+}
+
+fn format_sarif_rule_entry(
+    id: &str,
+    name: &str,
+    short_desc: &str,
+    full_desc: &str,
+    category: &str,
+    level: &str,
+    live_rules: &[LiveOverlayRule],
+) -> String {
+    let meta = resolve_cwe_meta_with_live(id, category, level, live_rules);
+    let s_level = sarif_level(level);
+    let eff_full = if full_desc.is_empty() { short_desc } else { full_desc };
+    let mut tags = Vec::with_capacity(1 + meta.cwe_ids.len() + meta.owasp_ids.len());
+    tags.push("\"security\"".to_string());
+    for cwe in &meta.cwe_ids {
+        tags.push(json_escape(&format_sarif_cwe_tag(cwe)));
+    }
+    for ow in &meta.owasp_ids {
+        tags.push(json_escape(&format!("external/owasp/{}", ow.to_ascii_lowercase().replace(':', "-"))));
+    }
+    let cwes_str = meta.cwe_ids.join(", ");
+    let owasp_str = meta.owasp_ids.join(", ");
+    let help_text = format!("{eff_full} Classification: {cwes_str} ({owasp_str}). Reference: {}", meta.help_uri);
+    let help_md = format!(
+        "**{name}**\n\n{eff_full}\n\n- **CWE:** {cwes_str}\n- **Taxonomy:** {owasp_str}\n- **Security Severity:** `{}`\n- **Reference:** [{}]({})",
+        meta.security_severity, meta.help_uri, meta.help_uri
+    );
+    format!(
+        concat!(
+            "            {{\n",
+            "              \"id\": {},\n",
+            "              \"name\": {},\n",
+            "              \"shortDescription\": {{ \"text\": {} }},\n",
+            "              \"fullDescription\": {{ \"text\": {} }},\n",
+            "              \"defaultConfiguration\": {{ \"level\": {} }},\n",
+            "              \"help\": {{ \"text\": {}, \"markdown\": {} }},\n",
+            "              \"helpUri\": {},\n",
+            "              \"properties\": {{ \"precision\": \"high\", \"security-severity\": {}, \"tags\": [{}] }}\n",
+            "            }}"
+        ),
+        json_escape(id),
+        json_escape(name),
+        json_escape(short_desc),
+        json_escape(eff_full),
+        json_escape(s_level),
+        json_escape(&help_text),
+        json_escape(&help_md),
+        json_escape(&meta.help_uri),
+        json_escape(&meta.security_severity),
+        tags.join(", "),
+    )
+}
+
+fn format_json_str_array<T: AsRef<str>>(items: &[T]) -> String {
+    let parts: Vec<String> = items.iter().map(|s| json_escape(s.as_ref())).collect();
+    format!("[{}]", parts.join(", "))
+}
+
 pub fn findings_to_sarif(findings: &[GuardFinding]) -> String {
     findings_to_sarif_with_live_rules(findings, &[])
 }
@@ -5490,48 +5907,13 @@ pub fn findings_to_sarif_with_live_rules(
 ) -> String {
     let mut rules_json: Vec<String> = RULE_DESCRIPTORS
         .iter()
-        .map(|r| {
-            format!(
-                concat!(
-                    "            {{\n",
-                    "              \"id\": {},\n",
-                    "              \"name\": {},\n",
-                    "              \"shortDescription\": {{ \"text\": {} }}\n",
-                    "            }}"
-                ),
-                json_escape(r.id),
-                json_escape(r.name),
-                json_escape(r.short_description),
-            )
-        })
+        .map(|r| format_sarif_rule_entry(r.id, r.name, r.short_description, r.short_description, finding_category(r.id), r.default_level, live_rules))
         .collect();
     for gr in GENERATED_RULES {
-        rules_json.push(format!(
-            concat!(
-                "            {{\n",
-                "              \"id\": {},\n",
-                "              \"name\": {},\n",
-                "              \"shortDescription\": {{ \"text\": {} }}\n",
-                "            }}"
-            ),
-            json_escape(gr.id),
-            json_escape(gr.name),
-            json_escape(gr.short_description),
-        ));
+        rules_json.push(format_sarif_rule_entry(gr.id, gr.name, gr.short_description, gr.message, gr.category, gr.level, live_rules));
     }
     for lr in live_rules {
-        rules_json.push(format!(
-            concat!(
-                "            {{\n",
-                "              \"id\": {},\n",
-                "              \"name\": {},\n",
-                "              \"shortDescription\": {{ \"text\": {} }}\n",
-                "            }}"
-            ),
-            json_escape(&lr.id),
-            json_escape(&lr.name),
-            json_escape(&lr.short_description),
-        ));
+        rules_json.push(format_sarif_rule_entry(&lr.id, &lr.name, &lr.short_description, &lr.message, &lr.category, &lr.level, live_rules));
     }
 
     let results_json: Vec<String> = findings
@@ -5540,6 +5922,7 @@ pub fn findings_to_sarif_with_live_rules(
             let msg = format!("{} Remediation: {}", f.message, f.remediation);
             let pts = finding_points(&f.level);
             let cat = finding_category(&f.rule_id);
+            let cwe_meta = resolve_cwe_meta_with_live(&f.rule_id, cat, &f.level, live_rules);
             let uri_json = json_escape(&encode_sarif_uri(&f.file_path));
             format!(
                 concat!(
@@ -5555,16 +5938,19 @@ pub fn findings_to_sarif_with_live_rules(
                     "              }}\n",
                     "            }}\n",
                     "          ],\n",
-                    "          \"properties\": {{ \"points\": {}, \"category\": {} }}\n",
+                    "          \"properties\": {{ \"points\": {}, \"category\": {}, \"cwe_ids\": {}, \"owasp_ids\": {}, \"security-severity\": {} }}\n",
                     "        }}"
                 ),
                 json_escape(&f.rule_id),
-                json_escape(&f.level),
+                json_escape(sarif_level(&f.level)),
                 json_escape(&msg),
                 uri_json,
                 f.line.max(1),
                 pts,
                 json_escape(cat),
+                format_json_str_array(&cwe_meta.cwe_ids),
+                format_json_str_array(&cwe_meta.owasp_ids),
+                json_escape(&cwe_meta.security_severity),
             )
         })
         .collect();
@@ -5599,7 +5985,7 @@ pub fn findings_to_sarif_with_live_rules(
 }
 
 // =========================================================================
-// Zero-dependency pure-Rust FIPS 180-4 SHA-256 / SHA-512 & RFC 8032 Ed25519
+// Zero-dependency pure-Rust FIPS 180-4 SHA-256 & FIPS 204 ML-DSA-87
 // =========================================================================
 
 const SHA256_K: [u32; 64] = [
@@ -5618,13 +6004,14 @@ pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
         0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
     ];
-    let mut msg = Vec::with_capacity(data.len() + 72);
+    let cap = data.len().saturating_add(72);
+    let mut msg = Vec::with_capacity(cap);
     msg.extend_from_slice(data);
     msg.push(0x80);
     while (msg.len() % 64) != 56 {
         msg.push(0);
     }
-    let bit_len = (data.len() as u64) * 8;
+    let bit_len = (data.len() as u64).checked_mul(8).unwrap_or(0);
     msg.extend_from_slice(&bit_len.to_be_bytes());
     let mut w = [0u32; 64];
     #[allow(clippy::chunks_exact_to_as_chunks)]
@@ -5672,383 +6059,421 @@ pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     out
 }
 
-const SHA512_K: [u64; 80] = [
-    0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
-    0x3956c25bf348b538, 0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
-    0xd807aa98a3030242, 0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
-    0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235, 0xc19bf174cf692694,
-    0xe49b69c19ef14ad2, 0xefbe4786384f25e3, 0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65,
-    0x2de92c6f592b0275, 0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
-    0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f, 0xbf597fc7beef0ee4,
-    0xc6e00bf33da88fc2, 0xd5a79147930aa725, 0x06ca6351e003826f, 0x142929670a0e6e70,
-    0x27b70a8546d22ffc, 0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
-    0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6, 0x92722c851482353b,
-    0xa2bfe8a14cf10364, 0xa81a664bbc423001, 0xc24b8b70d0f89791, 0xc76c51a30654be30,
-    0xd192e819d6ef5218, 0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
-    0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99, 0x34b0bcb5e19b48a8,
-    0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb, 0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3,
-    0x748f82ee5defb2fc, 0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
-    0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915, 0xc67178f2e372532b,
-    0xca273eceea26619c, 0xd186b8c721c0c207, 0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178,
-    0x06f067aa72176fba, 0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
-    0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc, 0x431d67c49c100d4c,
-    0x4cc5d4becb3e42b6, 0x597f299cfc657e2a, 0x5fcb6fab3ad6faec, 0x6c44198c4a475817,
+// =========================================================================
+// Zero-dependency pure-Rust FIPS 202 SHAKE-128/256 & FIPS 204 ML-DSA-87
+// =========================================================================
+
+const MLDSA_Q: i64 = 8_380_417;
+const MLDSA_N: usize = 256;
+const MLDSA_D: u32 = 13;
+const MLDSA_TAU: usize = 60;
+const MLDSA_GAMMA1: i64 = 1 << 19;
+const MLDSA_GAMMA2: i64 = (MLDSA_Q - 1) / 32;
+const MLDSA_TWO_GAMMA2: i64 = 2 * MLDSA_GAMMA2;
+const MLDSA_K: usize = 8;
+const MLDSA_L: usize = 7;
+const MLDSA_BETA: i64 = 120;
+const MLDSA_OMEGA: usize = 75;
+const MLDSA_LAMBDA_BYTES: usize = 64;
+const MLDSA_INV_N: i64 = 8_347_681;
+const MLDSA_ZETA: i64 = 1753;
+
+const KECCAK_RC: [u64; 24] = [
+    0x0000000000000001, 0x0000000000008082, 0x800000000000808a, 0x8000000080008000,
+    0x000000000000808b, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
+    0x000000000000008a, 0x0000000000000088, 0x0000000080008009, 0x000000008000000a,
+    0x000000008000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003,
+    0x8000000000008002, 0x8000000000000080, 0x000000000000800a, 0x800000008000000a,
+    0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
+];
+const KECCAK_ROTC: [u32; 24] = [
+    1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14, 27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44,
+];
+const KECCAK_PILN: [usize; 24] = [
+    10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1,
 ];
 
-fn sha512_bytes(data: &[u8]) -> [u8; 64] {
-    let mut h: [u64; 8] = [
-        0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
-        0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
-    ];
-    let mut msg = Vec::with_capacity(data.len() + 144);
-    msg.extend_from_slice(data);
-    msg.push(0x80);
-    while (msg.len() % 128) != 112 {
-        msg.push(0);
+fn keccak_f1600(s: &mut [u64; 25]) {
+    for &rc in &KECCAK_RC {
+        let mut bc = [0u64; 5];
+        for i in 0..5 {
+            bc[i] = s[i] ^ s[i + 5] ^ s[i + 10] ^ s[i + 15] ^ s[i + 20];
+        }
+        for i in 0..5 {
+            let t = bc[(i + 4) % 5] ^ bc[(i + 1) % 5].rotate_left(1);
+            for j in (0..25).step_by(5) {
+                s[j + i] ^= t;
+            }
+        }
+        let mut t = s[1];
+        for i in 0..24 {
+            let j = KECCAK_PILN[i];
+            let tmp = s[j];
+            s[j] = t.rotate_left(KECCAK_ROTC[i]);
+            t = tmp;
+        }
+        for j in (0..25).step_by(5) {
+            bc.copy_from_slice(&s[j..(j + 5)]);
+            for i in 0..5 {
+                s[j + i] ^= (!bc[(i + 1) % 5]) & bc[(i + 2) % 5];
+            }
+        }
+        s[0] ^= rc;
     }
-    let bit_len = (data.len() as u128) * 8;
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-    let mut w = [0u64; 80];
-    #[allow(clippy::chunks_exact_to_as_chunks)]
-    for chunk in msg.chunks_exact(128) {
-        for (idx, word) in w.iter_mut().take(16).enumerate() {
-            let b = idx * 8;
-            *word = u64::from_be_bytes([
-                chunk[b], chunk[b + 1], chunk[b + 2], chunk[b + 3],
-                chunk[b + 4], chunk[b + 5], chunk[b + 6], chunk[b + 7],
+}
+
+struct ShakeXof {
+    s: [u64; 25],
+    rate: usize,
+    buf: [u8; 168],
+    pos: usize,
+}
+
+impl ShakeXof {
+    fn new(rate: usize, data: &[u8]) -> Self {
+        let mut s = [0u64; 25];
+        let mut buf = [0u8; 168];
+        let mut pos = 0usize;
+        for &b in data {
+            buf[pos] ^= b;
+            pos += 1;
+            if pos == rate {
+                for (i, slot) in s.iter_mut().enumerate().take(rate / 8) {
+                    let o = i * 8;
+                    *slot ^= u64::from_le_bytes([
+                        buf[o], buf[o + 1], buf[o + 2], buf[o + 3],
+                        buf[o + 4], buf[o + 5], buf[o + 6], buf[o + 7],
+                    ]);
+                }
+                keccak_f1600(&mut s);
+                buf = [0u8; 168];
+                pos = 0;
+            }
+        }
+        buf[pos] ^= 0x1f;
+        buf[rate - 1] ^= 0x80;
+        for (i, slot) in s.iter_mut().enumerate().take(rate / 8) {
+            let o = i * 8;
+            *slot ^= u64::from_le_bytes([
+                buf[o], buf[o + 1], buf[o + 2], buf[o + 3],
+                buf[o + 4], buf[o + 5], buf[o + 6], buf[o + 7],
             ]);
         }
-        for i in 16..80 {
-            let s0 = w[i - 15].rotate_right(1) ^ w[i - 15].rotate_right(8) ^ (w[i - 15] >> 7);
-            let s1 = w[i - 2].rotate_right(19) ^ w[i - 2].rotate_right(61) ^ (w[i - 2] >> 6);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        keccak_f1600(&mut s);
+        let mut out_buf = [0u8; 168];
+        for i in 0..(rate / 8) {
+            out_buf[i * 8..i * 8 + 8].copy_from_slice(&s[i].to_le_bytes());
         }
-        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
-            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
-        for i in 0..80 {
-            let s1 = e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41);
-            let ch = (e & f) ^ ((!e) & g);
-            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(SHA512_K[i]).wrapping_add(w[i]);
-            let s0 = a.rotate_right(28) ^ a.rotate_right(34) ^ a.rotate_right(39);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-        h[5] = h[5].wrapping_add(f);
-        h[6] = h[6].wrapping_add(g);
-        h[7] = h[7].wrapping_add(hh);
+        Self { s, rate, buf: out_buf, pos: 0 }
     }
-    let mut out = [0u8; 64];
-    for (i, val) in h.iter().enumerate() {
-        out[i * 8..i * 8 + 8].copy_from_slice(&val.to_be_bytes());
+
+    fn squeeze(&mut self, out: &mut [u8]) {
+        let mut off = 0usize;
+        while off < out.len() {
+            if self.pos == self.rate {
+                keccak_f1600(&mut self.s);
+                for i in 0..(self.rate / 8) {
+                    self.buf[i * 8..i * 8 + 8].copy_from_slice(&self.s[i].to_le_bytes());
+                }
+                self.pos = 0;
+            }
+            let take = (self.rate - self.pos).min(out.len() - off);
+            out[off..off + take].copy_from_slice(&self.buf[self.pos..self.pos + take]);
+            self.pos += take;
+            off += take;
+        }
+    }
+
+    fn next_u8(&mut self) -> u8 {
+        let mut b = [0u8; 1];
+        self.squeeze(&mut b);
+        b[0]
+    }
+}
+
+fn mldsa_mod_q(x: i64) -> i64 {
+    let r = x % MLDSA_Q;
+    if r < 0 { r + MLDSA_Q } else { r }
+}
+
+fn mldsa_pow_mod_q(mut base: i64, mut exp: u32) -> i64 {
+    let mut res = 1i64;
+    base %= MLDSA_Q;
+    while exp > 0 {
+        if (exp & 1) == 1 {
+            res = (res * base) % MLDSA_Q;
+        }
+        base = (base * base) % MLDSA_Q;
+        exp >>= 1;
+    }
+    res
+}
+
+fn mldsa_zetas() -> [i64; MLDSA_N] {
+    let mut z = [0i64; MLDSA_N];
+    for (i, slot) in z.iter_mut().enumerate() {
+        let mut r = 0u32;
+        for b in 0..8 {
+            if ((i >> b) & 1) == 1 {
+                r |= 1 << (7 - b);
+            }
+        }
+        *slot = mldsa_pow_mod_q(MLDSA_ZETA, r);
+    }
+    z
+}
+
+fn mldsa_ntt(poly: &[i64; MLDSA_N], zetas: &[i64; MLDSA_N]) -> [i64; MLDSA_N] {
+    let mut w = [0i64; MLDSA_N];
+    for i in 0..MLDSA_N {
+        w[i] = mldsa_mod_q(poly[i]);
+    }
+    let mut k = 0usize;
+    let mut len = 128usize;
+    while len >= 1 {
+        let mut start = 0usize;
+        while start < MLDSA_N {
+            k += 1;
+            let zeta = zetas[k];
+            for j in start..(start + len) {
+                let t = (zeta * w[j + len]) % MLDSA_Q;
+                let u = w[j];
+                let vs = u - t;
+                w[j + len] = if vs < 0 { vs + MLDSA_Q } else { vs };
+                let va = u + t;
+                w[j] = if va >= MLDSA_Q { va - MLDSA_Q } else { va };
+            }
+            start += 2 * len;
+        }
+        len /= 2;
+    }
+    w
+}
+
+fn mldsa_inv_ntt(poly: &[i64; MLDSA_N], zetas: &[i64; MLDSA_N]) -> [i64; MLDSA_N] {
+    let mut w = [0i64; MLDSA_N];
+    for i in 0..MLDSA_N {
+        w[i] = mldsa_mod_q(poly[i]);
+    }
+    let mut k = 256usize;
+    let mut len = 1usize;
+    while len < MLDSA_N {
+        let mut start = 0usize;
+        while start < MLDSA_N {
+            k -= 1;
+            let zeta = MLDSA_Q - zetas[k];
+            for j in start..(start + len) {
+                let t = w[j];
+                let u = w[j + len];
+                let va = t + u;
+                w[j] = if va >= MLDSA_Q { va - MLDSA_Q } else { va };
+                let diff = t - u;
+                let dd = if diff < 0 { diff + MLDSA_Q } else { diff };
+                w[j + len] = (zeta * dd) % MLDSA_Q;
+            }
+            start += 2 * len;
+        }
+        len *= 2;
+    }
+    for coeff in &mut w {
+        *coeff = (*coeff * MLDSA_INV_N) % MLDSA_Q;
+    }
+    w
+}
+
+fn mldsa_centered_mod(x: i64, m: i64) -> i64 {
+    let mut r = x % m;
+    if r < 0 {
+        r += m;
+    }
+    if r > m / 2 {
+        r -= m;
+    }
+    r
+}
+
+fn mldsa_use_hint(h: u8, r: i64) -> u8 {
+    let rp = mldsa_mod_q(r);
+    let mut r0 = mldsa_centered_mod(rp, MLDSA_TWO_GAMMA2);
+    let r1 = if rp - r0 == MLDSA_Q - 1 {
+        r0 -= 1;
+        0i64
+    } else {
+        (rp - r0) / MLDSA_TWO_GAMMA2
+    };
+    if h == 1 {
+        if r0 > 0 { ((r1 + 1) & 15) as u8 } else { ((r1 - 1) & 15) as u8 }
+    } else {
+        (r1 & 15) as u8
+    }
+}
+
+fn mldsa_rej_ntt_poly(rho: &[u8; 32], s_col: u8, r_row: u8) -> [i64; MLDSA_N] {
+    let mut seed = [0u8; 34];
+    seed[..32].copy_from_slice(rho);
+    seed[32] = s_col;
+    seed[33] = r_row;
+    let mut xof = ShakeXof::new(168, &seed);
+    let mut out = [0i64; MLDSA_N];
+    let mut count = 0usize;
+    let mut tri = [0u8; 3];
+    while count < MLDSA_N {
+        xof.squeeze(&mut tri);
+        let z = (tri[0] as i64) | ((tri[1] as i64) << 8) | (((tri[2] & 0x7f) as i64) << 16);
+        if z < MLDSA_Q {
+            out[count] = z;
+            count += 1;
+        }
     }
     out
 }
 
-type Gf = [i64; 16];
-
-const GF_ZERO: Gf = [0; 16];
-const GF_ONE: Gf = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-const GF_D2: Gf = [
-    0xf159, 0x26b2, 0x9b94, 0xebd6, 0xb156, 0x8283, 0x149a, 0x00e0,
-    0xd130, 0xeef3, 0x80f2, 0x198e, 0xfce7, 0x56df, 0xd9dc, 0x2406,
-];
-const GF_D: Gf = [
-    0x78a3, 0x1359, 0x4dca, 0x75eb, 0xd8ab, 0x4141, 0x0a4d, 0x0070,
-    0xe898, 0x7779, 0x4079, 0x8cc7, 0xfe73, 0x2b6f, 0x6cee, 0x5203,
-];
-const GF_I: Gf = [
-    0xa0b0, 0x4a0e, 0x1b27, 0xc4ee, 0xe478, 0xad2f, 0x1806, 0x2f43,
-    0xd7a7, 0x3dfb, 0x0099, 0x2b4d, 0xdf0b, 0x4fc1, 0x2480, 0x2b83,
-];
-const GF_BX: Gf = [
-    0xd51a, 0x8f25, 0x2d60, 0xc956, 0xa7b2, 0x9525, 0xc760, 0x692c,
-    0xdc5c, 0xfdd6, 0xe231, 0xc0a4, 0x53fe, 0xcd6e, 0x36d3, 0x2169,
-];
-const GF_BY: Gf = [
-    0x6658, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666,
-    0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666,
-];
-const ED25519_P_LE: [u8; 32] = [
-    0xed, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,
-];
-const ED25519_L_LE: [u8; 32] = [
-    0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
-];
-
-fn gf_car(o: &mut Gf) {
-    for i in 0..16 {
-        o[i] += 1i64 << 16;
-        let c = o[i] >> 16;
-        o[(i + 1) & 15] += c - 1 + if i == 15 { 37 * (c - 1) } else { 0 };
-        o[i] -= c << 16;
-    }
-}
-
-fn gf_add(a: &Gf, b: &Gf) -> Gf {
-    let mut o = [0i64; 16];
-    for i in 0..16 {
-        o[i] = a[i] + b[i];
-    }
-    o
-}
-
-fn gf_sub(a: &Gf, b: &Gf) -> Gf {
-    let mut o = [0i64; 16];
-    for i in 0..16 {
-        o[i] = a[i] - b[i];
-    }
-    o
-}
-
-fn gf_mul(a: &Gf, b: &Gf) -> Gf {
-    let mut t = [0i64; 31];
-    for i in 0..16 {
-        for j in 0..16 {
-            t[i + j] += a[i] * b[j];
+fn mldsa_sample_in_ball(c_tilde: &[u8; MLDSA_LAMBDA_BYTES]) -> [i64; MLDSA_N] {
+    let mut xof = ShakeXof::new(136, c_tilde);
+    let mut signs = [0u8; 8];
+    xof.squeeze(&mut signs);
+    let mut c = [0i64; MLDSA_N];
+    for (sign_idx, i) in ((MLDSA_N - MLDSA_TAU)..MLDSA_N).enumerate() {
+        let mut j = xof.next_u8() as usize;
+        while j > i {
+            j = xof.next_u8() as usize;
         }
-    }
-    let mut o = [0i64; 16];
-    for i in 0..15 {
-        o[i] = t[i] + 38 * t[i + 16];
-    }
-    o[15] = t[15];
-    gf_car(&mut o);
-    gf_car(&mut o);
-    o
-}
-
-fn gf_sq(a: &Gf) -> Gf {
-    gf_mul(a, a)
-}
-
-fn gf_sel(p: &mut Gf, q: &Gf, b: i64) {
-    let mask = !(b - 1);
-    for i in 0..16 {
-        let t = mask & (p[i] ^ q[i]);
-        p[i] ^= t;
-    }
-}
-
-fn gf_pack(n: &Gf) -> [u8; 32] {
-    let mut t = *n;
-    gf_car(&mut t);
-    gf_car(&mut t);
-    gf_car(&mut t);
-    for _ in 0..2 {
-        let mut m = [0i64; 16];
-        m[0] = t[0] - 0xffed;
-        for i in 1..15 {
-            m[i] = t[i] - 0xffff - ((m[i - 1] >> 16) & 1);
-            m[i - 1] &= 0xffff;
-        }
-        m[15] = t[15] - 0x7fff - ((m[14] >> 16) & 1);
-        let b = (m[15] >> 16) & 1;
-        m[14] &= 0xffff;
-        gf_sel(&mut t, &m, 1 - b);
-    }
-    let mut o = [0u8; 32];
-    for i in 0..16 {
-        o[2 * i] = (t[i] & 0xff) as u8;
-        o[2 * i + 1] = ((t[i] >> 8) & 0xff) as u8;
-    }
-    o
-}
-
-fn gf_unpack(s: &[u8; 32]) -> Gf {
-    let mut o = [0i64; 16];
-    for i in 0..16 {
-        o[i] = (s[2 * i] as i64) + ((s[2 * i + 1] as i64) << 8);
-    }
-    o[15] &= 0x7fff;
-    o
-}
-
-fn gf_pow2523(i: &Gf) -> Gf {
-    let mut c = *i;
-    for a in (0..=250).rev() {
-        c = gf_sq(&c);
-        if a != 1 {
-            c = gf_mul(&c, i);
-        }
+        c[i] = c[j];
+        let sb = (signs[sign_idx / 8] >> (sign_idx & 7)) & 1;
+        c[j] = if sb == 1 { MLDSA_Q - 1 } else { 1 };
     }
     c
 }
 
-fn gf_inv(i: &Gf) -> Gf {
-    let mut c = *i;
-    for a in (0..=253).rev() {
-        c = gf_sq(&c);
-        if a != 2 && a != 4 {
-            c = gf_mul(&c, i);
-        }
+fn mldsa_unpack_10(raw: &[u8]) -> [i64; MLDSA_N] {
+    let mut out = [0i64; MLDSA_N];
+    for i in 0..64 {
+        let o = i * 5;
+        let v = (raw[o] as u64)
+            | ((raw[o + 1] as u64) << 8)
+            | ((raw[o + 2] as u64) << 16)
+            | ((raw[o + 3] as u64) << 24)
+            | ((raw[o + 4] as u64) << 32);
+        out[4 * i] = (v & 0x3ff) as i64;
+        out[4 * i + 1] = ((v >> 10) & 0x3ff) as i64;
+        out[4 * i + 2] = ((v >> 20) & 0x3ff) as i64;
+        out[4 * i + 3] = ((v >> 30) & 0x3ff) as i64;
     }
-    c
+    out
 }
 
-fn gf_is_zero(a: &Gf) -> bool {
-    gf_pack(a) == [0u8; 32]
-}
-
-fn le_lt_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    for i in (0..32).rev() {
-        if a[i] != b[i] {
-            return a[i] < b[i];
-        }
-    }
-    false
-}
-
-fn ed_point_add(p: &[Gf; 4], q: &[Gf; 4]) -> [Gf; 4] {
-    let a = gf_mul(&gf_sub(&p[1], &p[0]), &gf_sub(&q[1], &q[0]));
-    let b = gf_mul(&gf_add(&p[1], &p[0]), &gf_add(&q[1], &q[0]));
-    let c = gf_mul(&gf_mul(&p[3], &q[3]), &GF_D2);
-    let d = gf_mul(&gf_add(&p[2], &p[2]), &q[2]);
-    let e = gf_sub(&b, &a);
-    let f = gf_sub(&d, &c);
-    let g = gf_add(&d, &c);
-    let h = gf_add(&b, &a);
-    [gf_mul(&e, &f), gf_mul(&g, &h), gf_mul(&f, &g), gf_mul(&e, &h)]
-}
-
-fn ed_point_mul(scalar_le: &[u8; 32], p: &[Gf; 4]) -> [Gf; 4] {
-    let mut q = [GF_ZERO, GF_ONE, GF_ONE, GF_ZERO];
-    for &byte in scalar_le.iter().rev() {
-        for bit in (0..8).rev() {
-            q = ed_point_add(&q, &q);
-            if ((byte >> bit) & 1) == 1 {
-                q = ed_point_add(&q, p);
+fn mldsa_unpack_z(raw: &[u8]) -> Option<[i64; MLDSA_N]> {
+    let mut out = [0i64; MLDSA_N];
+    let bound = MLDSA_GAMMA1 - MLDSA_BETA;
+    for i in 0..64 {
+        let o = i * 10;
+        let u0 = (raw[o] as i64) | ((raw[o + 1] as i64) << 8) | (((raw[o + 2] & 0x0f) as i64) << 16);
+        let u1 = ((raw[o + 2] >> 4) as i64) | ((raw[o + 3] as i64) << 4) | ((raw[o + 4] as i64) << 12);
+        let u2 = (raw[o + 5] as i64) | ((raw[o + 6] as i64) << 8) | (((raw[o + 7] & 0x0f) as i64) << 16);
+        let u3 = ((raw[o + 7] >> 4) as i64) | ((raw[o + 8] as i64) << 4) | ((raw[o + 9] as i64) << 12);
+        for (j, u) in [u0, u1, u2, u3].into_iter().enumerate() {
+            let sc = MLDSA_GAMMA1 - u;
+            if sc <= -bound || sc >= bound {
+                return None;
             }
+            out[4 * i + j] = mldsa_mod_q(sc);
         }
     }
-    q
+    Some(out)
 }
 
-fn ed_point_equal(p: &[Gf; 4], q: &[Gf; 4]) -> bool {
-    let lx = gf_mul(&p[0], &q[2]);
-    let rx = gf_mul(&q[0], &p[2]);
-    let ly = gf_mul(&p[1], &q[2]);
-    let ry = gf_mul(&q[1], &p[2]);
-    gf_pack(&lx) == gf_pack(&rx) && gf_pack(&ly) == gf_pack(&ry)
-}
-
-fn ed_point_decompress(data: &[u8; 32]) -> Option<[Gf; 4]> {
-    let sign = (data[31] >> 7) & 1;
-    let mut y_bytes = *data;
-    y_bytes[31] &= 0x7f;
-    if !le_lt_32(&y_bytes, &ED25519_P_LE) {
+fn mldsa_unpack_hint(raw: &[u8]) -> Option<[[u8; MLDSA_N]; MLDSA_K]> {
+    if raw.len() != MLDSA_OMEGA + MLDSA_K {
         return None;
     }
-    let y = gf_unpack(&y_bytes);
-    let y2 = gf_sq(&y);
-    let u = gf_sub(&y2, &GF_ONE);
-    let v = gf_add(&gf_mul(&y2, &GF_D), &GF_ONE);
-    let v_inv = gf_inv(&v);
-    let x2 = gf_mul(&u, &v_inv);
-    if gf_is_zero(&x2) {
-        if sign != 0 {
+    let mut h = [[0u8; MLDSA_N]; MLDSA_K];
+    let mut idx = 0usize;
+    for (i, h_poly) in h.iter_mut().enumerate() {
+        let limit = raw[MLDSA_OMEGA + i] as usize;
+        if limit < idx || limit > MLDSA_OMEGA {
             return None;
         }
-        return Some([GF_ZERO, y, GF_ONE, GF_ZERO]);
+        let first = idx;
+        while idx < limit {
+            if idx > first && raw[idx] <= raw[idx - 1] {
+                return None;
+            }
+            h_poly[raw[idx] as usize] = 1;
+            idx += 1;
+        }
     }
-    let mut x = gf_mul(&x2, &gf_pow2523(&x2));
-    // Wait: exact sqrt formula uses x2^((p+3)/8) = x2 * x2^((p-5)/8)
-    let x_sq = gf_sq(&x);
-    if gf_pack(&x_sq) != gf_pack(&x2) {
-        x = gf_mul(&x, &GF_I);
-    }
-    if gf_pack(&gf_sq(&x)) != gf_pack(&x2) {
+    if raw[idx..MLDSA_OMEGA].iter().any(|&b| b != 0) {
         return None;
     }
-    let xp = gf_pack(&x);
-    if (xp[0] & 1) != sign {
-        x = gf_sub(&GF_ZERO, &x);
-    }
-    Some([x, y, GF_ONE, gf_mul(&x, &y)])
+    Some(h)
 }
 
-fn sc_reduce_mod_l(hash64_le: &[u8; 64]) -> [u8; 32] {
-    let mut acc = [0u8; 33];
-    for bit_idx in (0..512).rev() {
-        let mut carry = ((hash64_le[bit_idx / 8] >> (bit_idx % 8)) & 1) as u16;
-        for b in &mut acc {
-            let v = ((*b as u16) << 1) | carry;
-            *b = (v & 0xff) as u8;
-            carry = v >> 8;
-        }
-        let mut ge = acc[32] != 0;
-        if !ge {
-            ge = true;
-            for i in (0..32).rev() {
-                if acc[i] != ED25519_L_LE[i] {
-                    ge = acc[i] > ED25519_L_LE[i];
-                    break;
-                }
-            }
-        }
-        if ge {
-            let mut borrow = 0i16;
-            for i in 0..32 {
-                let v = (acc[i] as i16) - (ED25519_L_LE[i] as i16) - borrow;
-                if v < 0 {
-                    acc[i] = (v + 256) as u8;
-                    borrow = 1;
-                } else {
-                    acc[i] = v as u8;
-                    borrow = 0;
-                }
-            }
-            acc[32] = ((acc[32] as i16) - borrow) as u8;
-        }
+/// Pure NIST FIPS 204 ML-DSA-87 verification (CNSA 2.0 Category 5, ctx=b"", zero crates, zero unsafe).
+pub fn mldsa87_verify(pubkey: &[u8; MLDSA87_PK_BYTES], msg: &[u8], sig: &[u8; MLDSA87_SIG_BYTES]) -> bool {
+    let mut rho = [0u8; 32];
+    rho.copy_from_slice(&pubkey[..32]);
+    let mut c_tilde = [0u8; MLDSA_LAMBDA_BYTES];
+    c_tilde.copy_from_slice(&sig[..MLDSA_LAMBDA_BYTES]);
+    let z_off = MLDSA_LAMBDA_BYTES;
+    let mut z_vec = [[0i64; MLDSA_N]; MLDSA_L];
+    for (i, z_slot) in z_vec.iter_mut().enumerate() {
+        let Some(zp) = mldsa_unpack_z(&sig[z_off + i * 640..z_off + (i + 1) * 640]) else {
+            return false;
+        };
+        *z_slot = zp;
     }
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&acc[..32]);
-    out
-}
-
-/// Strict RFC 8032 Ed25519 signature verification (zero crates, zero unsafe).
-pub fn ed25519_verify(pubkey: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> bool {
-    let Some(pt_a) = ed_point_decompress(pubkey) else {
+    let Some(h_vec) = mldsa_unpack_hint(&sig[z_off + MLDSA_L * 640..]) else {
         return false;
     };
-    let eight = [8u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    let pt_id = [GF_ZERO, GF_ONE, GF_ONE, GF_ZERO];
-    if ed_point_equal(&ed_point_mul(&eight, &pt_a), &pt_id) {
-        return false;
+    let zetas = mldsa_zetas();
+    let mut tr = [0u8; 64];
+    ShakeXof::new(136, pubkey).squeeze(&mut tr);
+    let mut mu_in = Vec::with_capacity(66 + msg.len());
+    mu_in.extend_from_slice(&tr);
+    mu_in.extend_from_slice(&[0u8, 0u8]);
+    mu_in.extend_from_slice(msg);
+    let mut mu = [0u8; 64];
+    ShakeXof::new(136, &mu_in).squeeze(&mut mu);
+    let c_hat = mldsa_ntt(&mldsa_sample_in_ball(&c_tilde), &zetas);
+    let mut z_hat = [[0i64; MLDSA_N]; MLDSA_L];
+    for i in 0..MLDSA_L {
+        z_hat[i] = mldsa_ntt(&z_vec[i], &zetas);
     }
-    let mut rs = [0u8; 32];
-    rs.copy_from_slice(&sig[..32]);
-    let Some(pt_r) = ed_point_decompress(&rs) else {
-        return false;
-    };
-    let mut s_le = [0u8; 32];
-    s_le.copy_from_slice(&sig[32..]);
-    if !le_lt_32(&s_le, &ED25519_L_LE) {
-        return false;
+    let mut w1_packed = [0u8; 64 + MLDSA_K * 128];
+    w1_packed[..64].copy_from_slice(&mu);
+    for (r, h_poly) in h_vec.iter().enumerate() {
+        let mut acc = [0i64; MLDSA_N];
+        for (s, z_h) in z_hat.iter().enumerate() {
+            let a_rs = mldsa_rej_ntt_poly(&rho, s as u8, r as u8);
+            for j in 0..MLDSA_N {
+                let prod = (a_rs[j] * z_h[j]) % MLDSA_Q;
+                let v = acc[j] + prod;
+                acc[j] = if v >= MLDSA_Q { v - MLDSA_Q } else { v };
+            }
+        }
+        let t1_raw = mldsa_unpack_10(&pubkey[32 + r * 320..32 + (r + 1) * 320]);
+        let mut t1_scaled = [0i64; MLDSA_N];
+        for j in 0..MLDSA_N {
+            t1_scaled[j] = mldsa_mod_q(t1_raw[j] << MLDSA_D);
+        }
+        let t1_hat = mldsa_ntt(&t1_scaled, &zetas);
+        let mut diff = [0i64; MLDSA_N];
+        for j in 0..MLDSA_N {
+            let ct = (c_hat[j] * t1_hat[j]) % MLDSA_Q;
+            let v = acc[j] - ct;
+            diff[j] = if v < 0 { v + MLDSA_Q } else { v };
+        }
+        let wp = mldsa_inv_ntt(&diff, &zetas);
+        let base_off = 64 + r * 128;
+        for i in 0..128 {
+            let lo = mldsa_use_hint(h_poly[2 * i], wp[2 * i]);
+            let hi = mldsa_use_hint(h_poly[2 * i + 1], wp[2 * i + 1]);
+            w1_packed[base_off + i] = (lo & 0x0f) | ((hi & 0x0f) << 4);
+        }
     }
-    let mut k_in = Vec::with_capacity(64 + msg.len());
-    k_in.extend_from_slice(&rs);
-    k_in.extend_from_slice(pubkey);
-    k_in.extend_from_slice(msg);
-    let k_le = sc_reduce_mod_l(&sha512_bytes(&k_in));
-    let pt_g = [GF_BX, GF_BY, GF_ONE, gf_mul(&GF_BX, &GF_BY)];
-    let lhs = ed_point_mul(&s_le, &pt_g);
-    let rhs = ed_point_add(&pt_r, &ed_point_mul(&k_le, &pt_a));
-    ed_point_equal(&lhs, &rhs)
+    let mut c_prime = [0u8; MLDSA_LAMBDA_BYTES];
+    ShakeXof::new(136, &w1_packed).squeeze(&mut c_prime);
+    ct_eq_bytes(&c_tilde, &c_prime)
 }
 
 fn bytes_to_hex_lower(bytes: &[u8]) -> String {
@@ -6088,7 +6513,8 @@ fn hex_to_bytes_strict(hex: &str) -> Option<Vec<u8>> {
 
 fn lp_append(buf: &mut Vec<u8>, s: &str) {
     let raw = s.as_bytes();
-    buf.extend_from_slice(&(raw.len() as u32).to_be_bytes());
+    let n = u32::try_from(raw.len()).unwrap_or(u32::MAX);
+    buf.extend_from_slice(&n.to_be_bytes());
     buf.extend_from_slice(raw);
 }
 
@@ -6108,9 +6534,12 @@ pub fn compute_live_rules_sha256(rules: &[LiveOverlayRule]) -> String {
         lp_append(&mut buf, &r.name);
         lp_append(&mut buf, &r.message);
         lp_append(&mut buf, &r.remediation);
+        lp_append(&mut buf, &r.short_description);
         lp_append(&mut buf, &r.monthly_savings_usd.to_string());
         lp_append(&mut buf, &r.source_url);
         lp_append(&mut buf, &r.observed_at);
+        lp_append(&mut buf, &r.cwe_ids.join(","));
+        lp_append(&mut buf, &r.owasp_ids.join(","));
     }
     bytes_to_hex_lower(&sha256_bytes(&buf))
 }
@@ -6140,13 +6569,57 @@ pub fn build_live_rules_transcript(
 }
 
 fn has_forbidden_live_chars(s: &str) -> bool {
-    if s.contains("##[") || s.contains("::") || s.contains('`') {
+    if s.contains("##") || s.contains("::") || s.contains('`') {
         return true;
     }
     s.chars().any(|ch| {
         let code = ch as u32;
         code < 0x20 || (0x7F..=0x9F).contains(&code) || code == 0x2028 || code == 0x2029 || is_bidi_char(code)
     })
+}
+
+fn is_valid_live_cwe_id(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix("CWE-") else {
+        return false;
+    };
+    let b = rest.as_bytes();
+    (1..=5).contains(&b.len())
+        && (b'1'..=b'9').contains(&b[0])
+        && b[1..].iter().all(u8::is_ascii_digit)
+}
+
+fn is_valid_live_owasp_id(s: &str) -> bool {
+    if let Some(rest) = s.strip_prefix("OWASP-A") {
+        let b = rest.as_bytes();
+        return b.len() == 7
+            && b[0].is_ascii_digit()
+            && b[1].is_ascii_digit()
+            && &b[2..6] == b":202"
+            && (b[6] == b'1' || b[6] == b'5');
+    }
+    if let Some(rest) = s.strip_prefix("OWASP-API") {
+        if let Some(num) = rest.strip_suffix(":2023") {
+            let b = num.as_bytes();
+            return (1..=2).contains(&b.len()) && b.iter().all(u8::is_ascii_digit);
+        }
+        return false;
+    }
+    if let Some(rest) = s.strip_prefix("OWASP-LLM") {
+        let b = rest.as_bytes();
+        return b.len() == 7
+            && b[0].is_ascii_digit()
+            && b[1].is_ascii_digit()
+            && &b[2..7] == b":2025";
+    }
+    if let Some(num) = s.strip_prefix("CICD-SEC-") {
+        let b = num.as_bytes();
+        return (1..=2).contains(&b.len()) && b.iter().all(u8::is_ascii_digit);
+    }
+    if let Some(num) = s.strip_prefix("ASVS-V") {
+        let b = num.as_bytes();
+        return (1..=2).contains(&b.len()) && b.iter().all(u8::is_ascii_digit);
+    }
+    false
 }
 
 fn is_valid_live_rule_id(rid: &str) -> bool {
@@ -6292,7 +6765,9 @@ impl<'a> LiveJsonParser<'a> {
                     }
                     self.pos += 1;
                     let v = self.parse_val()?;
-                    map.insert(k, v);
+                    if map.insert(k, v).is_some() {
+                        return Err("duplicate_json_key".to_string());
+                    }
                     self.skip_ws();
                     if self.pos >= self.bytes.len() {
                         return Err("unterminated object".to_string());
@@ -6355,8 +6830,41 @@ impl<'a> LiveJsonParser<'a> {
                 if self.bytes[self.pos] == b'-' {
                     self.pos += 1;
                 }
+                if self.pos >= self.bytes.len() || !self.bytes[self.pos].is_ascii_digit() {
+                    return Err("invalid number".to_string());
+                }
+                if self.bytes[self.pos] == b'0' && self.pos + 1 < self.bytes.len() && self.bytes[self.pos + 1].is_ascii_digit() {
+                    return Err("leading zero in json number".to_string());
+                }
                 while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
                     self.pos += 1;
+                }
+                let mut is_float = false;
+                if self.pos < self.bytes.len() && self.bytes[self.pos] == b'.' {
+                    is_float = true;
+                    self.pos += 1;
+                    if self.pos >= self.bytes.len() || !self.bytes[self.pos].is_ascii_digit() {
+                        return Err("invalid fraction".to_string());
+                    }
+                    while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                        self.pos += 1;
+                    }
+                }
+                if self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b'e' | b'E') {
+                    is_float = true;
+                    self.pos += 1;
+                    if self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b'+' | b'-') {
+                        self.pos += 1;
+                    }
+                    if self.pos >= self.bytes.len() || !self.bytes[self.pos].is_ascii_digit() {
+                        return Err("invalid exponent".to_string());
+                    }
+                    while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                        self.pos += 1;
+                    }
+                }
+                if is_float {
+                    return Ok(LiveJsonVal::Null);
                 }
                 let s = std::str::from_utf8(&self.bytes[start..self.pos])
                     .map_err(|_| "invalid number".to_string())?;
@@ -6382,11 +6890,90 @@ fn live_int(map: &BTreeMap<String, LiveJsonVal>, key: &str) -> Option<i64> {
     }
 }
 
+fn is_leap_year(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)
+}
+
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let yr = y - if m <= 2 { 1 } else { 0 };
+    let era = if yr >= 0 { yr } else { yr - 399 } / 400;
+    let yoe = (yr - era * 400) as u64;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as u64;
+    let doy = (153 * mp + 2) / 5 + (d as u64) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + (doe as i64) - 719_468
+}
+
+/// Strictly parse canonical UTC ISO-8601 timestamps (YYYY-MM-DDTHH:MM:SS[.frac](Z|+00:00)).
+pub fn parse_iso8601_utc_unix_secs(ts: &str) -> Option<u64> {
+    let core = ts.strip_suffix('Z').or_else(|| ts.strip_suffix("+00:00"))?;
+    let (main_part, _frac) = match core.split_once('.') {
+        Some((m, f)) => {
+            if f.is_empty() || f.len() > 9 || !f.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            (m, f)
+        }
+        None => (core, ""),
+    };
+    let b = main_part.as_bytes();
+    if b.len() != 19 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let y: i64 = std::str::from_utf8(&b[0..4]).ok()?.parse().ok()?;
+    let m: u32 = std::str::from_utf8(&b[5..7]).ok()?.parse().ok()?;
+    let d: u32 = std::str::from_utf8(&b[8..10]).ok()?.parse().ok()?;
+    let hh: u64 = std::str::from_utf8(&b[11..13]).ok()?.parse().ok()?;
+    let mm: u64 = std::str::from_utf8(&b[14..16]).ok()?.parse().ok()?;
+    let ss: u64 = std::str::from_utf8(&b[17..19]).ok()?.parse().ok()?;
+    if !(1970..=9999).contains(&y) || !(1..=12).contains(&m) || hh > 23 || mm > 59 || ss > 59 {
+        return None;
+    }
+    let max_d = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(y) => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if d < 1 || d > max_d {
+        return None;
+    }
+    let days = days_from_civil(y, m, d);
+    if days < 0 {
+        return None;
+    }
+    Some((days as u64) * 86_400 + hh * 3_600 + mm * 60 + ss)
+}
+
 /// Fail-closed parser and cryptographic verifier for SC-GUARD-LIVE-V1 JSON payloads.
 pub fn verify_and_parse_live_rules_json(
     raw: &[u8],
     trusted_pubkeys_hex: &[String],
     require_signature: bool,
+) -> Result<(Vec<LiveOverlayRule>, LiveRulesMetadata), String> {
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "live_rules_clock_error".to_string())?
+        .as_secs();
+    verify_and_parse_live_rules_json_with_policy(
+        raw,
+        trusted_pubkeys_hex,
+        require_signature,
+        now_secs,
+        LIVE_GUARD_MAX_AGE_SECS,
+        0,
+    )
+}
+
+/// Fail-closed parser, ML-DSA-87 verifier, and replay-window policy validator.
+pub fn verify_and_parse_live_rules_json_with_policy(
+    raw: &[u8],
+    trusted_pubkeys_hex: &[String],
+    require_signature: bool,
+    now_unix_secs: u64,
+    max_age_secs: u64,
+    min_poll_generation: u64,
 ) -> Result<(Vec<LiveOverlayRule>, LiveRulesMetadata), String> {
     if raw.len() > LIVE_GUARD_MAX_BYTES {
         return Err("live_rules_payload_too_large".to_string());
@@ -6427,7 +7014,10 @@ pub fn verify_and_parse_live_rules_json(
     if claimed_sha.len() != 64 || !claimed_sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
         return Err("live_rules_bad_sha256".to_string());
     }
-    if sig_alg != "ed25519" && sig_alg != "unsigned" {
+    if sig_alg == "ed25519" {
+        return Err("live_rules_unsupported_legacy_signature_alg".to_string());
+    }
+    if sig_alg != "ml-dsa-87" && sig_alg != "unsigned" {
         return Err("live_rules_bad_signature_alg".to_string());
     }
     let Some(LiveJsonVal::Arr(raw_rules)) = doc.get("live_rules") else {
@@ -6435,6 +7025,12 @@ pub fn verify_and_parse_live_rules_json(
     };
     if raw_rules.len() > LIVE_GUARD_MAX_RULES {
         return Err("live_rules_bad_count".to_string());
+    }
+    if let Some(lrc_val) = doc.get("live_rule_count") {
+        match lrc_val {
+            LiveJsonVal::Int(n) if *n >= 0 && (*n as usize) == raw_rules.len() => {}
+            _ => return Err("live_rules_bad_count".to_string()),
+        }
     }
 
     let mut validated: Vec<LiveOverlayRule> = Vec::with_capacity(raw_rules.len());
@@ -6452,17 +7048,30 @@ pub fn verify_and_parse_live_rules_json(
         let name = live_str(rm, "name");
         let msg = live_str(rm, "message");
         let rem = live_str(rm, "remediation");
-        let short_d = if live_str(rm, "short_description").is_empty() { msg } else { live_str(rm, "short_description") };
+        let raw_short = match rm.get("short_description") {
+            Some(LiveJsonVal::Str(s)) => s.as_str(),
+            Some(LiveJsonVal::Null) | None => "",
+            Some(_) => return Err("live_rule_bad_text".to_string()),
+        };
+        let short_d = if raw_short.is_empty() { msg } else { raw_short };
         let src_u = live_str(rm, "source_url");
         let obs = live_str(rm, "observed_at");
-        let min_tail = live_int(rm, "min_tail").unwrap_or(0);
-        let savings = live_int(rm, "monthly_savings_usd").unwrap_or(0);
+        let min_tail = match rm.get("min_tail") {
+            Some(LiveJsonVal::Int(n)) => *n,
+            None | Some(LiveJsonVal::Null) => 0,
+            Some(_) => return Err("live_rule_bad_int".to_string()),
+        };
+        let savings = match rm.get("monthly_savings_usd") {
+            Some(LiveJsonVal::Int(n)) => *n,
+            None | Some(LiveJsonVal::Null) => 0,
+            Some(_) => return Err("live_rule_bad_int".to_string()),
+        };
         if !is_valid_live_rule_id(rid) || !seen_ids.insert(rid.to_string()) {
             return Err("live_rule_bad_id".to_string());
         }
         if !matches!(cat, "advisories" | "ai_cost_drift" | "eol_sunsets" | "iac_ci_security" | "secrets_credentials")
-            || !matches!(scope, "manifest" | "dockerfile" | "workflow" | "iac" | "wrangler" | "code" | "env")
-            || !matches!(mkind, "contains_ci" | "contains_ci_no_hash" | "secret_prefix")
+            || !matches!(scope, "manifest" | "dockerfile" | "workflow" | "iac" | "wrangler" | "code" | "markup" | "env" | "any_code_and_config")
+            || !matches!(mkind, "contains_ci" | "contains_ci_no_hash" | "token_ci" | "secret_prefix")
             || !matches!(lvl, "error" | "warning" | "info")
         {
             return Err("live_rule_bad_enum".to_string());
@@ -6479,13 +7088,58 @@ pub fn verify_and_parse_live_rules_json(
         if scope == "manifest" && mkind != "secret_prefix" && parse_manifest_rule_needle(rid, needle).is_none() {
             return Err("live_rule_unpinned_manifest".to_string());
         }
-        for txt_f in [name, msg, rem, obs] {
+        if name.is_empty() || msg.is_empty() || rem.is_empty() || short_d.is_empty() {
+            return Err("live_rule_bad_text".to_string());
+        }
+        for txt_f in [name, msg, rem, short_d, obs] {
             if txt_f.len() > 512 || has_forbidden_live_chars(txt_f) {
                 return Err("live_rule_bad_text".to_string());
             }
         }
         if !src_u.is_empty() && (!src_u.starts_with("https://") || src_u.len() > 256 || has_forbidden_live_chars(src_u) || src_u.chars().any(|c| c.is_whitespace())) {
             return Err("live_rule_bad_url".to_string());
+        }
+        let mut clean_cwe_ids: Vec<String> = Vec::new();
+        match rm.get("cwe_ids") {
+            None | Some(LiveJsonVal::Null) => {}
+            Some(LiveJsonVal::Arr(arr)) => {
+                if arr.len() > 8 {
+                    return Err("live_rule_bad_cwe_ids".to_string());
+                }
+                for el in arr {
+                    let LiveJsonVal::Str(cs) = el else {
+                        return Err("live_rule_bad_cwe_ids".to_string());
+                    };
+                    if !is_valid_live_cwe_id(cs) {
+                        return Err("live_rule_bad_cwe_ids".to_string());
+                    }
+                    if !clean_cwe_ids.contains(cs) {
+                        clean_cwe_ids.push(cs.clone());
+                    }
+                }
+            }
+            Some(_) => return Err("live_rule_bad_cwe_ids".to_string()),
+        }
+        let mut clean_owasp_ids: Vec<String> = Vec::new();
+        match rm.get("owasp_ids") {
+            None | Some(LiveJsonVal::Null) => {}
+            Some(LiveJsonVal::Arr(arr)) => {
+                if arr.len() > 8 {
+                    return Err("live_rule_bad_owasp_ids".to_string());
+                }
+                for el in arr {
+                    let LiveJsonVal::Str(os) = el else {
+                        return Err("live_rule_bad_owasp_ids".to_string());
+                    };
+                    if has_forbidden_live_chars(os) || !is_valid_live_owasp_id(os) {
+                        return Err("live_rule_bad_owasp_ids".to_string());
+                    }
+                    if !clean_owasp_ids.contains(os) {
+                        clean_owasp_ids.push(os.clone());
+                    }
+                }
+            }
+            Some(_) => return Err("live_rule_bad_owasp_ids".to_string()),
         }
         validated.push(LiveOverlayRule {
             id: rid.to_string(),
@@ -6498,27 +7152,29 @@ pub fn verify_and_parse_live_rules_json(
             name: name.to_string(),
             message: msg.to_string(),
             remediation: rem.to_string(),
-            short_description: short_d.chars().take(512).collect(),
+            short_description: short_d.to_string(),
             monthly_savings_usd: savings,
             source_url: src_u.to_string(),
             observed_at: obs.to_string(),
+            cwe_ids: clean_cwe_ids,
+            owasp_ids: clean_owasp_ids,
         });
     }
 
     let calc_sha = compute_live_rules_sha256(&validated);
-    if calc_sha != claimed_sha {
+    if !ct_eq_bytes(calc_sha.as_bytes(), claimed_sha.as_bytes()) {
         return Err("live_rules_sha256_mismatch".to_string());
     }
 
     let mut trusted_set: BTreeSet<String> = BTreeSet::new();
     for k in TRUSTED_GUARD_PUBKEYS {
-        if k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if k.len() == MLDSA87_PK_BYTES * 2 && k.bytes().all(|b| b.is_ascii_hexdigit()) {
             trusted_set.insert(k.to_ascii_lowercase());
         }
     }
     for k in trusted_pubkeys_hex {
         let kt = k.trim();
-        if kt.len() == 64 && kt.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if kt.len() == MLDSA87_PK_BYTES * 2 && kt.bytes().all(|b| b.is_ascii_hexdigit()) {
             trusted_set.insert(kt.to_ascii_lowercase());
         }
     }
@@ -6532,8 +7188,8 @@ pub fn verify_and_parse_live_rules_json(
         validated.len(),
         &calc_sha,
     );
-    let sig_status = if sig_alg == "ed25519" {
-        if sig_hex.len() != 128 || pub_hex.len() != 64 {
+    let sig_status = if sig_alg == "ml-dsa-87" {
+        if sig_hex.len() != MLDSA87_SIG_BYTES * 2 || pub_hex.len() != MLDSA87_PK_BYTES * 2 {
             return Err("live_rules_malformed_signature".to_string());
         }
         let pub_vec = hex_to_bytes_strict(pub_hex).ok_or_else(|| "live_rules_malformed_signature".to_string())?;
@@ -6541,20 +7197,36 @@ pub fn verify_and_parse_live_rules_json(
         if !trusted_set.is_empty() && !trusted_set.contains(&pub_hex.to_ascii_lowercase()) {
             return Err("live_rules_untrusted_pubkey".to_string());
         }
-        let mut pub_arr = [0u8; 32];
-        pub_arr.copy_from_slice(&pub_vec);
-        let mut sig_arr = [0u8; 64];
-        sig_arr.copy_from_slice(&sig_vec);
-        if !ed25519_verify(&pub_arr, &transcript, &sig_arr) {
+        let pub_arr: [u8; MLDSA87_PK_BYTES] = pub_vec
+            .try_into()
+            .map_err(|_| "live_rules_malformed_signature".to_string())?;
+        let sig_arr: [u8; MLDSA87_SIG_BYTES] = sig_vec
+            .try_into()
+            .map_err(|_| "live_rules_malformed_signature".to_string())?;
+        if !mldsa87_verify(&pub_arr, &transcript, &sig_arr) {
             return Err("live_rules_invalid_signature".to_string());
         }
-        if trusted_set.is_empty() { "valid_unpinned_key" } else { "verified_ed25519" }
+        if trusted_set.is_empty() { "valid_unpinned_key" } else { "verified_ml_dsa_87" }
     } else {
         if require_signature || !trusted_set.is_empty() {
             return Err("live_rules_signature_required".to_string());
         }
         "unsigned_tls_only"
     };
+
+    // Replay protection checked AFTER signature verification (authenticate-before-claims)
+    let polled_unix = parse_iso8601_utc_unix_secs(polled_at)
+        .ok_or_else(|| "live_rules_bad_polled_at".to_string())?;
+    if polled_unix > now_unix_secs.saturating_add(LIVE_GUARD_MAX_FUTURE_SKEW_SECS) {
+        return Err("live_rules_polled_at_in_future".to_string());
+    }
+    let eff_max_age = max_age_secs.clamp(60, 86_400);
+    if now_unix_secs.saturating_sub(polled_unix) > eff_max_age {
+        return Err("live_rules_stale_payload".to_string());
+    }
+    if (poll_gen as u64) < min_poll_generation {
+        return Err("live_rules_poll_generation_rollback".to_string());
+    }
 
     Ok((
         validated,
@@ -6927,23 +7599,66 @@ mod tests {
     }
 
     #[test]
-    fn rfc8032_ed25519_and_sha256_vectors_match() {
+    fn fips204_mldsa87_and_sha256_vectors_match_openssl() {
         let h_empty = bytes_to_hex_lower(&sha256_bytes(b""));
         assert_eq!(h_empty, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-        let p1_v = hex_to_bytes_strict("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a").unwrap();
-        let s1_v = hex_to_bytes_strict("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b").unwrap();
-        let p1: [u8; 32] = p1_v.try_into().unwrap();
-        let s1: [u8; 64] = s1_v.try_into().unwrap();
-        assert!(ed25519_verify(&p1, b"", &s1));
-        assert!(!ed25519_verify(&p1, b"tampered", &s1));
+        let pk_v = hex_to_bytes_strict("9792bcec2f2430686a82fccf3c2f5ff665e771d7ab41b90258cfa7e90ec97124a73b323b9ba21ab64d767c433f5a521effe18f86e46a188952c4467e048b729e7fc4d115e7e48da1896d5fe119b10dcddef62cb307954074b42336e52836de61da941f8d37ea68ac8106fabe19070679af6008537120f70793b8ea9cc0e6e7b7b4c9a5c7421c60f24451ba1e933db1a2ee16c79559f21b3d1b8305850aa42afbb13f1f4d5b9f4835f9d87dfceb162d0ef4a7fdc4cba1743cd1c87bb4967da16cc8764b6569df8ee5bdcbffe9a4e05748e6fdf225af9e4eeb7773b62e8f85f9b56b548945551844fbd89806a4ac369bed2d256100f688a6ad5e0a709826dc4449e91e23c5506e642361ef5a313712f79bc4b3186861ca85a4bab17e7f943d1b8a333aa3ae7ce16b440d6018f9e04daf5725c7f1a93fad1a5a27b67895bd249aa91685de20af32c8b7e268c7f96877d0c85001135a4f0a8f1b8264fa6ebe5a349d8aecad1a16299ccf2fd9c7b85bace2ced3aa1276ba61ee78ed7e5ca5b67cdd458a9354030e6abbbabf56a0a2316fec9dba83b51d42fd3167f1e0f90855d5c66509b210265dc1e54ec44b43ba7cf9aef118b44d80912ce75166a6651e116cebe49229a7062c09931f71abd2293f76f7efc3215ba97800037e58e470bdbbb43c1b0439eaf79c54d93b44aac9efe9fbe151874cfb2a64cbee28cc4c0fe7775e5d870f1c02e5b2e3c5004c995f24c9b779cb753a277d0e71fd425eb6bc2ca56ce129db51f70740f31e63976b50c7312e9797d78c5b1ac24a5fa347cc916e0a83f5c3b675cd30b81e3fa10b93444e07397571cce98b28da51db9056bc728c5b0b1181e2fbd387b4c79ab1a5fefece37167af772ddad14eb4c3982da5a59d0e9eb173ec6315091170027a3ab5ef6aa129cb8585727b9358a28501d713a72f3f1db31714286f9b6408013af06045d75592fc0b7dd47c73ed9c75b11e9d7c69f7cadfc3280a9062c5273c43be1c34f87448864cea7b5c97d6d32f59bd5f25384653bb5c4faa45bea8b89402843e645b6b9269e2bd988ddacb033328ffb060450f7df080053e6969b251e875ecec32cfc592840d69ab69a75e06b379c535d95266b082f4f09c93162b33b0d9f7307a4eaaa52104437fed66f8ee3eabbd45d67b25a8133f496468b52baffdbfad93eef1a9818b5e42ec722788a3d8d3529fc777d2ba570801dfae01ec88302837c1fb9e0355727645ee1046c3f915f6ae82dad4fb6b0356a46518ffc834155c3b4fe6dafa6cc8a5ccf53c73a0849d8d44f7dcf72754e70e1b7dfb447bb4ef49d1a718f6171bbce200950e0ce926106b151a3e871d5ce49731bd6650a9b0ca972da1c5f136d44820ea6383c08f3b384cf2338e789c513f618cc5694a6f0cee104511e1ed7c5f23a1ebfd8a0db8424553240156dbf622831b0c643d1c551b6f3f7a98d29b85c2de05a65fa615eee16495bd90737672115b53e91c5d90028cf3f1a93953a153de53b44084e9ccff6b736693926daefebb2d77aa5ad689b92f31686669df16d1715cc58f7a2cfb72dd1a51e92f825993a74022be7e9eb6054654457094d14928f20215e7b222ac56b51adbec8d8bdb6983979a7e3a21b44b5d1518ca97d0b5195f51ed6a24350c89747e1edea51b448e3e9147054ce927873c90db394d86888e07dff177593d6f79e152302204aeb03be2386af3e24078bd028b1689f5e147c9f452c8ceb02ec59cc9db63a03576ceeafe98239023897da0236630a53c0de7f435a19869792fab36e7b9e635760f09069e6432e700035ac2a02879fff0a1e1bec522047193d94eb5df1efd53eea1144ca78940852f5ec9727904b366ede4f5e2d331fad5fc282ea2c47e923142771c3dd75a87357487def99e5f18e9d9ed623c175d02888c51f82c07a80d54716b3c3c2bdbe2e9f0a9bbaaebeb4d52936876406f5c00e8e4bbd0a5ec05797e6207c5ab6c88f1a688421bd05a114f4d7de2ac241fa0e8bedff47f762ddcbeaa91004f8d31e85095c81054994ad3826e344ba96040810fc0b2ad1de48cfade002c62e5a49a0731ab38344bc1636df16bf607d56855e56d684003c718e4bad9e5a099979fcddeeb1c4a7776cd37a3417cb0e184e29ef9bc0e87475ba663be09e00ab562eb7c0f7165f969a9b42414198ccf1bff2a2c8d689a414ece7662927665689e94db961ebaec5615cbc1a7895c6851ac961432ff1118d4607d32ef9dc732d51333be4b4d0e30ddea784eca8be47e741be9c19631dc470a52ef4dc13a4f3633fd434d787c170977b417df598e1d0dde506bb71d6f0bc17ec70e3b03cdc1965cb36993f633b0472e50d0923ac6c66fdf1d3e6459cc121f0f5f94d09e9dbcf5d690e23233838a0bacb7c638d1b2650a4308cd171b6855126d1da672a6ed85a8d78c286fb56f4ab3d21497528045c63262c8a42af2f9802c53b7bb8be28e78fe0b5ce45fbb7a1af1a3b28a8d94b7890e3c882e39bc98e9f0ad76025bf0dd2f00298e7141a226b3d7cee414f604d1e0ba54d11d5fe58bccea6ad77ad2e8c1caacf32459014b7b91001b1efa8ad172a523fb8e365b577121bf9fd88a2c60c21e821d7b6acb47a5a995e40caced5c223b8fe6de5e18e9d2e5893aefebb7aae7ff1a146260e2f110e939528213a0025a38ec79aabc861b25ebc509a4674c132aaacb7e0146f14efd11cfcaf4caa4f775a716ce325e0a435a4d349d720bcf137450afc45046fc1a1f83a9d329777a7084e4aadae7122ce97005930528eb3c7f7f1129b372887a371155a3ba201a25cbf1dcb64e7cdee092c3141fb5550fe3d0dd82e870e578b2b46500818113b8f6569773c677385b69a42b77dcba7acffd95fd4452e23aaa1d37e1da2151ea658d40a3596b27ac9f8129dc6cf0643772624b59f4f461230df471ca26087c3942d5c6687df6082835935a3f87cb762b0c3b1d0dda4a6533965bef1b7b8292e254c014d090fed857c44c1839c694c0a64e3fad90a11f534722b6ee1574f2e149d55d744de4887024e08511431c062750e16c74ab9f3242f2db3ffb12a8d6107faa229d6f6373b07f36d3932b3bdb04c19dd64eadd7f93c3c564c358a1c81dcf1c9c31e5b06568f97544c17dc15698c5cb38983a9afc42783faa773a52c9d8260690be9e3156aa5bc1509dea3f69587695cd6ff172ba83e6a6d8a7d6bbebbbcda3672731983f89bc5831dc37c3f3c5c56facc697f3cb20bd5dbadbd702e54844ac2f626901fe159db93dfd4773d8fe73562b846c1fc856d1802762840ebc72d7988bde75cbca70d319d32ce0cc0253bb2ad455723ee0c7f4736ce6e6665c5aca32a481c53839bc259167b013d0423395eeb9aaaee3206149a7d550d67fc5fdfe4a8a5c35d2510b664379ab8f72855a2af47abce2a632048eaf89e5cb4a88debc53a595103acce4f1cff18acff07afe1eb5716aa1e40b63134c3a3ae9579fa87f515be093c2d29db6d6b65c93661e00636b592704d093cc6716c2342eb1853d48c85c63ac8a2854462c7b77e7e3bd1eac5bca28ffaa00b5d349f8a547ad875b96a8c2b2910c9301309a3f9138a5693111f55b3c009ca947c39dfc82d98eb1caa4a9cbe885f786fa86e55be062222f8ba90a974073326b31212aece0a34a60").unwrap();
+        let sig_v = hex_to_bytes_strict("8fd495cc145bdd82a532c435e9a15317bdff2971da0aed227f28cb568f9b1008a3cbe4ec2ae289df78335e0c8b7a9fb74b45fc37ddaebca0a303bbfc63c4f2473628a04a3476548bfa9dc05c7121efdfd3adacc040f34d069a214d6fcc51a58a6f170008b707021337764326d0afc44dcab7016add950953a3b91326030e7e0ef0b0aab5e5fcc9823de9cfe168f6651729b6392f474bda75be2a3bc0bd22432da58852c60e4377ae67b107816f7b7d18cae1dc0a89c74597afca60d9d9f5ffb7c44d7ee4057cc89fee89acb2c320752608c5f2ce2f413dfb5a45ee0dcc1d4678eb670e56a67b7362bdff3be685137d1b0ba4e1ef3f1f63192f1667469ecf9e6548d702ed766103086e56689ba5ac9a20474e621ea9cabe2335d4568767518653d8d167f575c93e85dd779f57424a32ff0d61e308ef45b58ba63c6f4af8468dbfceee7c0f57134c064faaecac560591959dbb57f23e3546262846b9fab27c6c91db96a341b05d03936449d78f9e7ca8d91cd9340831edb63df32a066d9e5ac53ba3928f90560c2fbd8aa54a7c9fb53b32ac4a3e976ca3993b3d703dd2385b2b81d0cc8a382be366cb203daea5a91f6d08f3fd7694353d305b4c8b6ecab73449854426c8412d92aa10c4941b68b27f30591ddd85fe2c3b45fc2a95df66403183e1bf23b9b3802ee8e89925e1ac7add46286476670e0ab9e80779c2a926912b6ea80c1b5b6e2ec1ee875cf38b1317fa82da05b5d2abe837fdf5e020503587c82e728441c43e6a445ae315ff8a21af4568c7b15975a11f3f5b4954e57c3e02892794461c168fc299ea56c59c4d4484e687392efd28f110321039aa5e52281fc9c5b0b5cde6e5760cfedefdec4adaefbedff2914a387eabb56fd10e099dc1757a8210b4edf1aacdc9e20b0cfc5487ccb505898d5875feaaa13f30ad004f236911ef7b7017f5238553982f62b674f51f99e455360b58ad023eab13d1a61ad92a977cf2205a708330d5f2139b6d32818574b4656a3f73f7ae434c982071fc12adea37be5e2419c31054eba0dd495341aa92a3e38acdfe006400285de8f0a8c343f3e4bed3130663fbd282e3258e91753185c9aac860cff6400baeda0224bbb5f32a55ce8e88c5cce8db80e4f19bc980306d9c65ea34412d514a96cc2a6d2f4042b3c997642707ba5645afaa70b32ec29ca52c031128e446f9fb9d8d907cddccf8f990b3be310586858adbddb1e643475583f10ab35cf3613bf97854a8f20b14d21a78581f357d53842232940cff50eb100a669eefe0fe4c732361864ea54c559b10218bcc73964535efc3a86f455c8624be8a6230b0b1d82302535c301ffc3ce8e0966d05de8224e14c1c9e66b96acd6a932551ed1d72cfe3e38a0d0cdd554c7dd3b560e8b11d9f887f7c1d42b851722ac8cd49399e0c4372a3a1df47ca44128f5ae6162564da112b7f437f50714ce3f8e197384d186a1166bfb988ca8fa7440e257e1dce1591f3902a56a128f8a9a51d6980c108bae01b6d1aa4fd0d3333d1fc094ff4c86eb7116411604067b1068dad8349b3696bb289f609997fea85825a229e6f0a0c5b6eb2f8ffee34292f61d13472e52b36991819d3905520148d1774bac38c80c74d0c9a350840054ae02109578a8fe59f4ea183aa47ec1dca984e1f9c6fc7129640245a506acdbfe15990a16ca61bde51da1d34913b41347053def370f9ddfde9be6a4ffa6c76106ef39646dea86d9be31a42efed510eecb65b083024bbfe899640b58f30d1c526e4b90b52a3310143fa47f98372b3ef122743a3739e2c62be5c639cd04f41e65cffbf03aaa385640fc11e9ca0b38fad09620f5e1277a2daf55db3d6b018e08a5a1ac2b7ce2336d0758a3804d0a6b068ebc63eff514c2755320fa379801c1224afb5e753a4467a92bae713140e493be027a4caf244b07fc9ceecab25ad2caec426d087a5c6e159180a757965e786f82dbb7244e50df6d54a322ebe34d60b59d0e39f39dc261189c22783279c020cb7121f3a3fdca20a7e0b185f3e97fe26a0bfcddced73558fc1591e5711d3b7fec08079125487a07477587a60eab6171db663112e792df064eb3fc199dc3e659f5f7abbfe11eb78aa4a3bee15caadc026cdc787f50fce5d97fa1aa0a57ffaf19c69d415b10b7536c762974fade8a64604e3d42e82922d518fe4a2b217a4e697f5ff1c43ffbb6b9faf2782e7725fff0a5da452ccbe7873ff783cf460766debf5240168729eaf1cac8873bc2405181a60641f44cd6abc4ac1703dd2aa1000b45c67242166b7e5420221041a9fa474e1e19b1db62bacd1c4c9c8422ee8b052540502f8cce0ba7ee6f8099ef6ec5e1a0eb305923cd645cdd820fc37539611a20ad7d6cb2b19fe4aed7977564e607246fe36d2d2c87fee81549ead037bb66be087bf0942e54a1b26fe835c0c115d1e51222b2c8f30f4f5c0572e8dfb01e1a6c067a23960112a31d06a2cbaafd80c19a02850003102a4ad7b5c28f4924223c779ccaceb5cb13891c35551cba2cea1915b119195a4f887f485bc36b4db934e1c45ad73d860ef97d8d43b870a4d2e35030aee8ab06c08dc2f66090acb1baabd714344ffd3e4ebebca5cdbb3920a9f4261b49d1edc82fb29edf4b365da30b67ea37a362669aa7694f3124bae1095510d229077b64224123ef59f4e870c3fba77f4d4b3777c6d25c9777c75f78d992c48399c3983b863eba28f8af061c25af1193ae8a10281362aa31ca0add976c82dd280c9cee07fc78914b8a48f12b71d7e5a516a2c2c1fc6df05ec1999507c56cfaa668296a7dd227869585133724fe2a5ea786602d93b5f211dde812ccab7d0f588bd84edb13b36b4ed1d7023932cf59ddb79028070783e101cef4fb1b9dbebc0bd3489848dd1b0bbee6f86f30707d6169a0f6f280758fccbd89bfdb6eebb5b42be465877c4b37bd7f92731e675b4c79aca14c27410d6e3db4cc0f38693c193c70cef2cccf44440a3aadd1e117cba503e945287b77076b75bc085ce3cd98fabadfdf44cbfd6bd716a3b966d4a1549ec4223d6f5b1dc037dc6044e536242ef58c9cdcfd8956ac5b173262d88e2f4b86eb3e3f298cbb353b030d7645e3b13041e7c31df617b9211164cc09d52fc18771ba2bbb802aceb39de9e2d6195666ab0784b5b184413e3164df958cb2119113bd5ddadb8dbf4f3392f7064d96d81c8d34d8c407b359921f5fa80552b5275030cb862860589f636ec684a956847785950c1fe2f468d1ab5f366d9eaf109235b8de25322b7ea23580d3c8c395fd0233df9d787bdc1dd83f5293048412ede44c3787d24781d289d771870158bd8030847df907463d60f868d667a2899a41946101c2cc62f4491314e640d8023287150d99ddf33a496ef186c0f72bbd44f209e451b007713019e64b6e95d953f38b21165ec70ba8dc4fd2a0e7dea0771ce95d8ce21a9563e430e59b9f7842c3525f9f3b473c9cc899d148caea08faff2402f7403df562636474cbbb5e8a6ea2bedb0d24079087bcf0bdce5a753a2825e13d20a32d64da16ee0742f6658261ef290a0f29ccce7deb8e19629d9de46a4eb2cc4fa293f2f613aea6b36c28c96bc8a47d6805c11305432d94075d11386a831b05eb23579e0ac01f5a163c1bae88f14ab5fc51a40601c5a16d45d753f1daca99a7870a4347963f5f3cd966d158c899b095b9b086d93ff55d24656521b945f2543645770175eba63588e6692b87e56633873c24a95eaa39e078dca857ffdfb483f5e78bbb57a0107d2b9339b995318ac711a5b0ce655235bb0ad5d5645b19b6a4afd93941e2c3e19b829b1eb602a54e6c869d088d8eef2d19b98ddb06bd49277c4b34108ab3c50ff1af1a35481d3fbe9bc411efee4fd82c480161a2eaf0a7e0b81433aa0056b60300588e7c5000708aa9d325da6257c597adfa55ed2f72954bb75744a38a1164a37debd94d9a43fbc69e73365d65c3867c3f1b15b1209e47f14a0b0d5026dd4b7287ac1b2e348084ca0012dceaa0f36232aab2652821f0c045dd6930373d25ed9661acf453097be3df415acc1565d81762a3a5e52851e358a854009c7d55ef2bc99e728661ef24662a1e6117cd7b909f3b937e142e415ffdc03719220392b1c6f05d1095232f5fc5887062ff7e8dc1ce011565dd4d6f63376f3b66089a525c1a21f0a42f67a1f2d26a023f44ad3ffddecf6bc36b0a5f569d7f6e03ec0d4abdb5cb79f7ca889126e88598f2366be87b4b49ef9947013db26703b5a068daafab723a053c08f0f02293f4e6bcceb33b4df91fec39f88e1f0c7f596f0c01f4924ece429d7a71eb00db6c167918f1d5c593e65bc8a3bfa02bb1e7041ac6e48b0622a3d679a2ef0c9a7da644673474da76d384d300fa4aeb8376fb1ebd5785a3a26810b754f6306d358506908788934e6d95fe895ae36bf894e50250f0e9cb9478bd9c2fd4735a5112e2a8f2de3b11e5b6024dd7d8051674483caf9dc94ef2ee91c5d591cfbb2e36d96d703ab6544cf0cd47f5c7c21912ee4e09c8114336c4e4352ed2ffc752f33f8ddd7e654fae520d6119912a06a806d6659160c04e200d1dff09e0ae78fa04b4ab6402b6cf6e4de8ce586ec401a5e069300c210cf0f64d8208dd6660c999896a6ddf0c451d802709f973f552ef64f71eaf3820781cc537ed9ef600b2d1432ccabc28f3108bbba948212e0dee5977265a5bd1d55bb1f53104b079aacf787a4c1d370d35a7f4394849b01341817067fb9fa1c9005ce0ccb386179e42503059af02c8c361588e8425b2e71d8fd79b88a599105d131b6a39d04680c054caec47af7d8fa4e8ce05cef92af7bfd7eb6d7258855d357838beb93bfb1eaf6cc848219e8807d976a0aa50476c62e943c4277d3ec5ad3a34f16972d6524ddbacf3775c9c16a87d01536c573bebc915aad6e233044d85fa09cef3e5ac0385523532dd57a6d3671ebd030d5685c55267b4f8e1af9c1632b890c6d4597d853d24585beebf31d00224153941b472b8389476882d146adb7515eb82f5f5e9918c29e29f713a2c79f2c497012e2a83b50990765afdd8e5011862de8f1730cfed54f6bfca04364d69c8c5533a9bcb7d4ce284afe8a559ca2993c540183227bb350ff44f6c8f387336a6215aeea26b43570af93cde4aedd7dbce31df0702a69a185058f0f10d1dc6a285865c836072c77c93b9285c8e85915e52e11d51472b7154e368b4bd9192f3a90866213340bab762e5d2aa030604b3d8e8ed264cffef539cfa6227954a1870898b63fce6fa889c78b9bd56a39188b9cd390ee76fc8b052fba0262ef14318b5bf9b4db6b8b59f1dbd2d94fb30f2d69ca38dee57e6b9c9c594215fa8561cb2e0d437d363f794f23ac6238ea74765945c06f27eabe3bc4deddca28988bd8bb686564e1aa61c8a0a749e944b32fb3c0bd4a393550e568dacb6056d5c4f428cd08435ff43469723e50e7764a6739ce6eb9c17652a1469cf6fbd429b4ba22cb428940fd1c75f5047c8c867a8ac6bc9d98ee859b683b37f68dd92afa587d6f173da246203aadaf63e823cbfed36e80053258358482f9cea5c89d6c60d71038acdf221a052befc55a4168868729f529a7dab9a065fcec787690d1dca77ca5c2d05e1ef5fa42a9230817116b4abc0f7fa52493b37b87180e2cf23eaa6ff5057eaa50d2128e41e1479d5684743643bf8a0d31adf05828f80532e2723efe0ecb162812eaec3beab5535aa698dffc5540059eb138131c9eefacf5d25a0e8f92b0b812ade71d68c46242086f8fd6a67a69168c3de3d8502ca6030745c3f3ce1d8b9ac5aaacfb3933c948b4623730d2e07c3542015853ee60ce498a3d56c5c3776e2ed92e2581fcd32a369931b2fe3a4829a847c435db3b1d5e2b1b7b79ef58feef4e8fb6511c3f4cabe16d9408b816e492a96fa627bbe08ce9d23c5616676306a22e2c4230b2a4b4f44dae3205c0efcf644fd7f4fe7b479420d3520039aee4d6313477f90afdc9eeda21b60ca0ad5de77e901da65b8c907b81fca63bcba7bd1cdb0f8abaf5f93c19f62f0a4aff4f5f95c99788b95650dd7ae55e2fef09641dfe337e624d88f0621a4434782a85ae8dc4b17d687794155f2356e39036441a3da34d142e3eed1f762f43437621707c9197fc92b10fa3e0e2c34e1ea822f60bf16e83b261554dcec9876686900105c8c81921d028e14b9d295d348b9af022e91126715f43675d6cc9482e2d041588eb04a2d84cbbd1db84a7625aea75d21f0f27b159d4409b210fc78715a64a606009a670089f515681deac4d824a870d68eb94366910472302c1ff98d356b2e4d551ed1cbff63ad5c23ae0c41c98994102ae9e260805152c05492c8ce856b0a58e40d43bdc1aa0e611ac1604aa97246561b8d057f90859c4043733529568f4fc9fc7dc1ec302ce0e40a8b4bddcf25d65a0f0f6091dab091ea3e7fc4950588bcebac8e216283a5564979baeb6dae71d6a7895c4c9d6e900000000000000000000000000000000000000000000000000000000070c0f14191c272f").unwrap();
+        assert_eq!(bytes_to_hex_lower(&sha256_bytes(&pk_v)), "91dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd");
+        assert_eq!(bytes_to_hex_lower(&sha256_bytes(&sig_v)), "e0044406a8b09cba61a6a582790bb14aec2812f6824ea59539c79d69fcbc951d");
+        let pk: [u8; MLDSA87_PK_BYTES] = pk_v.try_into().unwrap();
+        let sig: [u8; MLDSA87_SIG_BYTES] = sig_v.try_into().unwrap();
+        let msg = b"StackCaliper FIPS 204 ML-DSA-87 KAT";
+        assert!(mldsa87_verify(&pk, msg, &sig));
+        assert!(!mldsa87_verify(&pk, b"tampered", &sig));
+        let mut bad_sig = sig;
+        bad_sig[0] ^= 0x01;
+        assert!(!mldsa87_verify(&pk, msg, &bad_sig));
+    }
 
-        let p2_v = hex_to_bytes_strict("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c").unwrap();
-        let s2_v = hex_to_bytes_strict("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00").unwrap();
-        let p2: [u8; 32] = p2_v.try_into().unwrap();
-        let s2: [u8; 64] = s2_v.try_into().unwrap();
-        assert!(ed25519_verify(&p2, &[0x72], &s2));
-        let mut s2_bad = s2;
-        s2_bad[0] ^= 0x01;
-        assert!(!ed25519_verify(&p2, &[0x72], &s2_bad));
+    #[test]
+    fn hardens_v130_cwe_bounds_parallel_cap_and_sarif_tags() {
+        // #23 unconditional '#' escaping
+        let esc_h = json_escape("a#b##[error]::stop-commands::");
+        assert!(!esc_h.contains('#') && !esc_h.contains("::"));
+        // #28 parse_pep508_spec bounds (spec, pkg name, clause count)
+        let mut deps = Vec::new();
+        let big_spec = format!("{}==1.0", "a".repeat(600));
+        assert!(parse_pep508_spec(&big_spec, 1, &mut deps).is_err());
+        let mut clauses = String::from("urllib3");
+        for i in 0..33 {
+            clauses.push_str(&format!(",==1.0.{i}"));
+        }
+        assert!(parse_pep508_spec(&clauses, 1, &mut deps).is_err());
+        assert!(extract_toml_deps("cargo.lock", &format!("[[package]]\nname = \"{}\"\nversion = \"1.0\"\n", "x".repeat(600))).is_err());
+        // #27 parallel MAX_FINDINGS deterministic error precedence
+        let dir = make_temp_dir("v130_prec");
+        let retired = ["gpt-", "3.5-turbo"].concat();
+        let line_hit = format!("M = \"{retired}\"\n").repeat(600);
+        fs::write(dir.join("00_bad_package.json"), "").unwrap();
+        fs::write(dir.join("package.json"), "{bad").unwrap();
+        for i in 0..24 {
+            fs::write(dir.join(format!("z_{i:02}.py")), &line_hit).unwrap();
+        }
+        let e1 = scan_repository_with_workers(&dir, Some(1)).unwrap_err().to_string();
+        let e16 = scan_repository_with_workers(&dir, Some(16)).unwrap_err().to_string();
+        assert!(e1.contains("package.json") && e16.contains("package.json"));
+        let _ = fs::remove_dir_all(&dir);
+        // #27 pure overflow across multiple small files (< 10k each)
+        let ov_dir = make_temp_dir("v130_overflow");
+        for i in 0..20 {
+            fs::write(ov_dir.join(format!("m_{i:02}.py")), &line_hit).unwrap();
+        }
+        let ov1 = scan_repository_with_workers(&ov_dir, Some(1)).unwrap_err().to_string();
+        let ov8 = scan_repository_with_workers(&ov_dir, Some(8)).unwrap_err().to_string();
+        assert!(ov1.contains("10000") && ov8.contains("10000"));
+        let _ = fs::remove_dir_all(&ov_dir);
+        // SARIF CWE metadata
+        let s = findings_to_sarif(&[]);
+        assert!(s.contains("external/cwe/cwe-798") && s.contains("security-severity"));
+        // ISO-8601 strict UTC parser
+        assert!(parse_iso8601_utc_unix_secs("2026-12-22T15:30:00Z").is_some());
+        assert!(parse_iso8601_utc_unix_secs("2026-12-22T15:30:00.123Z").is_some());
+        assert!(parse_iso8601_utc_unix_secs("2026-02-29T00:00:00Z").is_none());
     }
 }

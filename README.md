@@ -1,4 +1,4 @@
-# StackCaliper CLI, GitHub Action, API & Remote MCP (v1.29.3)
+# StackCaliper CLI, GitHub Action, API & Remote MCP (v1.31.0)
 
 [![Best Coding Model](https://stackcaliper.ca/api/v1/badges/best-coding.svg)](https://stackcaliper.ca/pricing-radar/)
 [![Best Reasoning Model](https://stackcaliper.ca/api/v1/badges/best-reasoning.svg)](https://stackcaliper.ca/pricing-radar/)
@@ -15,7 +15,7 @@
 [![Dedup Feed Coverage](https://stackcaliper.ca/api/v1/badges/dedup-feed-coverage.svg)](https://stackcaliper.ca/)
 [![Stack Risk Card](https://stackcaliper.ca/api/v1/badges/stack-risk-card.svg)](https://stackcaliper.ca/)
 
-**StackCaliper** tracks 2,100+ deduplicated AI model benchmarks (Coding, Writing, Reasoning), cloud compute/GPU/storage SKUs, software End-of-Life dates, and actively exploited CVEs across 714 curated official feeds (CISA KEV, OSV, NVD, FIRST EPSS, 25+ cloud & AI vendors) with 1812 A3 SVG/JSON technical charts, Shared Team Workspaces, dual-tier Atom/RSS feeds, and PR Risk Score gates in CI across 1,900+ rules via `stackcaliper-guard`.
+**StackCaliper** tracks 2,100+ deduplicated AI model benchmarks (Coding, Writing, Reasoning), cloud compute/GPU/storage SKUs, software End-of-Life dates, and actively exploited CVEs across 714 curated official feeds (CISA KEV, OSV, NVD, FIRST EPSS, 25+ cloud & AI vendors) with 1812 A3 SVG/JSON technical charts, Shared Team Workspaces, dual-tier Atom/RSS feeds, and PR Risk Score gates in CI across 2,000+ rules via `stackcaliper-guard`.
 
 > **Install on GitHub Marketplace:** [StackCaliper PR Cost, CVE & EOL Guard Action](https://github.com/marketplace/actions/stackcaliper-pr-cost-cve-eol-guard)  
 > **Full 12-Guide Manual (Synced 1:1 With Website /docs/):** [Read Step-by-Step Guides on GitHub Wiki](https://github.com/slader123456/stackcaliper/wiki)
@@ -54,10 +54,12 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   guard:
+    permissions:
+      contents: read
+      security-events: write
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -100,16 +102,16 @@ jobs:
 | `raw-risk-score` | `45` | Uncapped sum of per-finding risk points before 100 ceiling |
 | `risk-grade` | `D` | Risk letter grade (A clean through F critical) |
 | `remediation-sla` | `Immediate (24h)` | Recommended remediation SLA window |
-| `active-rules-checked` | `1955` | Total built-in and live feed-compiled rules evaluated |
+| `active-rules-checked` | `2067` | Total built-in and live feed-compiled rules evaluated |
 | `sarif-file` | `stackcaliper.sarif` | Written SARIF file path when sarif-file input is set |
-| `live-sync-status` | `verified_ed25519` | Status of 15m live rule sync or graceful fallback |
+| `live-sync-status` | `verified_ml_dsa_87` | Status of 15m live rule sync or graceful fallback |
 | `live-rules-loaded` | `0` | Verified live delta rules merged during this scan |
 
 Use slader123456/stackcaliper@latest, @v1, or @main for automatic rule and scanner updates without editing workflow files, or pin an immutable version tag or full commit SHA.
 
 Every workflow run appends a Category Breakdown and per-finding Points table directly to the GitHub Actions Job Summary tab.
 
-When live-sync is enabled, PR Guard pulls signed 15-minute additive delta rules from GET /api/v1/guard/live-rules with zero repository code uploaded, validates SHA-256 integrity and Ed25519 signatures locally, and falls back cleanly on HTTP 404 or network timeouts unless require-live-sync is true. The website scanner (POST /api/v1/guard/scan) and MCP scan_dependency_manifest share the exact same 5-category rule catalog.
+When live-sync is enabled, PR Guard pulls signed 15-minute additive delta rules from GET /api/v1/guard/live-rules with zero repository code uploaded, validates SHA-256 integrity and FIPS 204 ML-DSA-87 signatures locally, and falls back cleanly on HTTP 404 or network timeouts unless require-live-sync is true. The website scanner (POST /api/v1/guard/scan) and MCP scan_dependency_manifest share the exact same 5-category rule catalog.
 
 ### Step 3: Verify Baseline & Full-Spectrum Action Triggers Locally
 
@@ -126,7 +128,7 @@ cp stackcaliper/examples/test_stackcaliper_action.yml .github/workflows/test-sta
 
 ## 02. Local CLI Installation, Rules & Risk Scores
 
-Run stackcaliper-guard locally with zero network calls across 1,900+ built-in and live feed-compiled rules.
+Run stackcaliper-guard locally with zero network calls across 2,000+ built-in and live feed-compiled rules.
 
 ### Step 1: Clone, Build & Verify Standalone CLI
 
@@ -144,7 +146,7 @@ cargo build --release --manifest-path stackcaliper/rust-guard/Cargo.toml
 
 Supported flags: --format text, --format json, --format sarif, --summary-markdown report.md, --strict, --version, --help.
 
-### Built-In & Feed-Compiled Rule Families (1955 Active Rules)
+### Built-In & Feed-Compiled Rule Families (2067 Active Rules)
 
 Each feed sync automatically compiles fresh ecosystem-scoped rules alongside core checks so Pull Request reviews keep pace with newly disclosed CVEs, package deprecations, secret prefixes, and cloud configuration traps.
 
@@ -154,7 +156,7 @@ Each feed sync automatically compiles fresh ecosystem-scoped rules alongside cor
 | `SC-CVE-001 / SC-ADV-*` | `advisories` | `error / warning` | Exploited package and container pins across PyPI, npm, Go, Rust, Maven, Kubernetes, Docker |
 | `SC-PAY-001 / SC-EOL-*` | `eol_sunsets` | `error / warning` | Sunsetting payment rails, EOL Python/Node/OS/database containers, and framework tags |
 | `SC-AI-001 / SC-MODEL-*` | `ai_cost_drift` | `error / warning` | Retired and high-spend hardcoded LLM identifiers (gpt-3.5-turbo, claude-2.0, text-davinci-003) |
-| `SC-CI-001 / SC-IAC-*` | `iac_ci_security` | `error / warning` | Malformed edge configs, privileged Kubernetes/Terraform/Docker flags, and deprecated CI actions |
+| `SC-CI-* / SC-IAC-* / SC-CWE-*` | `iac_ci_security` | `error / warning` | Multi-language CWE Top 25 & OWASP code/markup sinks, untrusted CI expressions, malformed edge configs, and IaC privilege flags |
 
 ### Risk Score & SLA Calculation
 
@@ -165,7 +167,7 @@ Each feed sync automatically compiles fresh ecosystem-scoped rules alongside cor
 
 ## 03. SARIF 2.1.0 & GitHub Code Scanning
 
-Running sarif output emits a compliant SARIF 2.1.0 report with file paths, start line numbers, rule descriptors, and remediation guidance.
+Running sarif output emits a compliant SARIF 2.1.0 report with MITRE CWE v5.1 (external/cwe/cwe-NNN) and OWASP tags, security-severity scores, Markdown help cards, file paths, start line numbers, and remediation guidance.
 
 ### Upload Annotations Directly Into Pull Requests
 
@@ -181,10 +183,12 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   stackcaliper-guard:
+    permissions:
+      contents: read
+      security-events: write
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -246,6 +250,8 @@ Send your active API key via Authorization: Bearer sc_live_... across all data, 
 | `GET` | `/api/v1/foundry/render` | Authenticated SVG or Pro+ workflow JSON render across 1812 charts (Bearer key required) |
 | `POST` | `/api/v1/tenant/audit` | Enterprise Cloud Tenant Cost & Risk Auditor (read-only manifests/CSV/TSV/CLI; raw secrets rejected with HTTP 400) |
 | `GET` | `/api/v1/badges/{id}.svg` | Render any of 14 live repository telemetry SVG badges |
+| `GET / HEAD` | `/api/v1/guard/live-rules` | Signed 15-minute additive PR Guard delta rules with CWE/OWASP metadata and ETag/304 sync (public, zero repo upload) |
+| `POST` | `/api/v1/guard/scan` | In-memory PR Guard & CWE scanner for manifests, workflows, IaC, markup, or code snippets (Bearer key or session; rejects raw secrets) |
 | `GET / HEAD` | `/feed.xml` | Public preview Atom 1.0 RSS feed (15 stratified rows; supports ?currency= and ?lang=) |
 | `GET / HEAD` | `/api/v1/feed.xml` | Public preview Atom 1.0 RSS API alias (15 stratified rows) |
 | `GET / HEAD` | `/api/v1/feed/live.xml` | Full Standard+ subscriber Atom 1.0 feed with official vendor fix URLs (Bearer key or session) |
@@ -446,7 +452,7 @@ StackCaliper merges vulnerability advisories and runtime sunset dates into one s
 
 ### Sources Aggregated & Public Preview vs. Paid Unlock
 
-- **Security Feeds: **CISA Known Exploited Vulnerabilities (KEV), FIRST EPSS exploit probabilities, NIST NVD, OSV.dev ecosystem packages, and enterprise edge infrastructure advisories.
+- **Security Feeds: **CISA Known Exploited Vulnerabilities (KEV), MITRE CWE v5.1 & 2026 CWE Top 25, OWASP 2025/API/LLM/CI-CD taxonomies, FIRST EPSS exploit probabilities, NIST NVD, and OSV.dev ecosystem packages.
 - **Lifecycle Feeds: **Python release PEPs, Node.js LTS, Go, Rust, .NET, Ubuntu/Alpine/Debian containers, Kubernetes, databases, and retiring AI model IDs.
 - **Sandbox (free) keys: **Receive up to 15 stratified preview rows per query with remediation_locked: true and zero offset scraping (offset > 0 returns HTTP 403).
 - **Paid Plans (Standard+): **Unlock all 2,100+ deduplicated records across 714 feeds, full CVE metadata, and clickable official vendor remediation links.

@@ -62,15 +62,12 @@ jobs:
           git init -q .
           git remote set-url origin "https://github.com/${REPO_FULL}.git" || git remote add origin "https://github.com/${REPO_FULL}.git"
           AUTH_B64="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 | tr -d '\n')"
-          git config --local "http.https://github.com/.extraheader" "AUTHORIZATION: basic ${AUTH_B64}"
           for d in 4 8 16 25; do
-            if git -c http.version=HTTP/1.1 fetch --no-tags --depth=1 origin "${TARGET_SHA}" && git checkout --force FETCH_HEAD; then
-              git config --local --unset-all "http.https://github.com/.extraheader" || true
+            if GIT_TERMINAL_PROMPT=0               GIT_CONFIG_COUNT=1               GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"               GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_B64}"               git -c http.version=HTTP/1.1 fetch --no-tags --depth=1 origin "${TARGET_SHA}" && git checkout --force FETCH_HEAD; then
               exit 0
             fi
             sleep "${d}"
           done
-          git config --local --unset-all "http.https://github.com/.extraheader" || true
           exit 1
 
       - name: Ensure cargo toolchain & run Guard tests, lint, fixtures, and OpenAPI checks
@@ -91,10 +88,26 @@ jobs:
             rustup component add --component clippy || rustup component add clippy
           fi
           cargo test --locked --manifest-path rust-guard/Cargo.toml
+          cargo clippy --locked --lib --manifest-path rust-guard/Cargo.toml -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
           cargo clippy --locked --manifest-path rust-guard/Cargo.toml -- -D warnings
           SUMMARY_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/sc-pub-summary.XXXXXXXX")"
-          trap 'rm -f "${SUMMARY_TMP}"' EXIT
-          cargo run --locked --manifest-path rust-guard/Cargo.toml -- . --strict --summary-markdown "${SUMMARY_TMP}"
+          SARIF_CHK="$(mktemp "${RUNNER_TEMP:-/tmp}/sc-pub-sarif.XXXXXXXX")"
+          trap 'rm -f "${SUMMARY_TMP}" "${SARIF_CHK}"' EXIT
+          cargo run --locked --manifest-path rust-guard/Cargo.toml -- . --strict --summary-markdown "${SUMMARY_TMP}" --write-sarif "${SARIF_CHK}"
+          python3 -I -S - "${SARIF_CHK}" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              doc = json.load(fh)
+          assert doc.get("version") == "2.1.0", "SARIF version must be 2.1.0"
+          runs = doc.get("runs") or []
+          assert runs, "SARIF runs missing"
+          rules = ((runs[0].get("tool") or {}).get("driver") or {}).get("rules") or []
+          assert len(rules) >= 1, "SARIF rules must be populated"
+          for rule in rules:
+              tags = (rule.get("properties") or {}).get("tags") or []
+              assert any(str(t).startswith("external/cwe/cwe-") for t in tags), f"Rule missing CWE tag: {rule.get('id')}"
+          print(f"[PASS] SARIF 2.1.0 CWE tags verified across {len(rules)} rules.")
+          PY
           python3 -I -m json.tool openapi.json > /dev/null
           python3 -I -m py_compile examples/python_client.py
           if command -v node >/dev/null 2>&1; then node --check examples/node_mcp_and_rest.mjs; fi
@@ -109,6 +122,61 @@ jobs:
         with:
           target-path: "."
           fail-on-findings: "true"
+
+  security-alert-gate:
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    permissions:
+      security-events: read
+    runs-on: [self-hosted, linux, x64, fast-lxc]
+    timeout-minutes: 60
+    steps:
+      - name: Fail if any Code Scanning alert remains open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          python3 -I -S - <<'PY'
+          import json, os, time, urllib.error, urllib.request
+          token = (os.environ.get("GH_TOKEN") or "").strip()
+          repo = (os.environ.get("REPO_NAME") or "").strip()
+          if not token or not repo:
+              raise SystemExit(0)
+          class _NoRedir(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          opener = urllib.request.build_opener(_NoRedir(), urllib.request.ProxyHandler({}))
+          hdrs = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": f"Bearer {token}",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "StackCaliper-Alert-Gate/1.30.0",
+          }
+          url = f"https://api.github.com/repos/{repo}/code-scanning/alerts?state=open&per_page=100"
+          for att in range(3):
+              try:
+                  with opener.open(urllib.request.Request(url, headers=hdrs, method="GET"), timeout=15) as r:
+                      alerts = json.loads(r.read().decode("utf-8"))
+                      if not isinstance(alerts, list):
+                          raise SystemExit("Unexpected alerts response type")
+                      if alerts:
+                          nums = [a.get("number") for a in alerts[:20]]
+                          raise SystemExit(f"::error::{len(alerts)} open Code Scanning alert(s): {nums}")
+                      print("[PASS] Zero open Code Scanning alerts.")
+                      raise SystemExit(0)
+              except urllib.error.HTTPError as exc:
+                  if exc.code in (403, 404):
+                      print(f"::notice::Code Scanning read check returned HTTP {exc.code}; skipping.")
+                      raise SystemExit(0)
+                  if exc.code in (429, 500, 502, 503, 504) and att < 2:
+                      time.sleep(2 ** att)
+                      continue
+                  raise SystemExit(f"Code Scanning alert check failed: HTTP {exc.code}")
+              except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                  if att < 2:
+                      time.sleep(2 ** att)
+                      continue
+                  raise SystemExit(f"Code Scanning alert check transport error: {exc}")
+          PY
 
   pr-review-comment:
     needs: [rust-guard-ci]
@@ -144,10 +212,14 @@ jobs:
               "User-Agent": "StackCaliper-Public-CI/1.25",
           }
           def gh_api(method, url, payload=None):
+              class _NoRedir(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self, req, fp, code, msg, headers, newurl):
+                      return None
+              opener = urllib.request.build_opener(_NoRedir(), urllib.request.ProxyHandler({}))
               data = json.dumps(payload).encode("utf-8") if payload is not None else None
               for att in range(3):
                   try:
-                      with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=hdrs, method=method), timeout=15) as r:
+                      with opener.open(urllib.request.Request(url, data=data, headers=hdrs, method=method), timeout=15) as r:
                           raw = r.read().decode("utf-8")
                           return r.status, (json.loads(raw) if raw else {})
                   except urllib.error.HTTPError as exc:
@@ -178,12 +250,14 @@ jobs:
               grade = raw_grade or "A"
               cnt = os.environ.get("FINDINGS_COUNT") or "0"
               sla = os.environ.get("REMEDIATION_SLA") or "Clean (0 findings)"
+          def _s(v):
+              return "".join(c for c in str(v) if ord(c) >= 32 and ord(c) != 127)
           body = (
               f"{marker}\n"
               f"### StackCaliper Automated PR Guard Summary\n\n"
-              f"- **CI Status:** `{ci_res}`\n"
-              f"- **Risk Score:** `{score}/100` (Grade: `{grade}`)\n"
-              f"- **Findings:** `{cnt}` | **SLA:** {sla}\n"
+              f"- **CI Status:** `{_s(ci_res)}`\n"
+              f"- **Risk Score:** `{_s(score)}/100` (Grade: `{_s(grade)}`)\n"
+              f"- **Findings:** `{_s(cnt)}` | **SLA:** {_s(sla)}\n"
           )
           try:
               _, comments = gh_api("GET", f"https://api.github.com/repos/{repo}/issues/{pr_num}/comments?per_page=30")
@@ -239,7 +313,11 @@ jobs:
           )
           for attempt in range(3):
               try:
-                  with urllib.request.urlopen(req, timeout=10) as resp:
+                  class _NoRedir(urllib.request.HTTPRedirectHandler):
+                      def redirect_request(self, req, fp, code, msg, headers, newurl):
+                          return None
+                  opener = urllib.request.build_opener(_NoRedir(), urllib.request.ProxyHandler({}))
+                  with opener.open(req, timeout=10) as resp:
                       print("Dispatched status:", resp.status)
                       exp_hdr = (resp.headers.get("github-authentication-token-expiration") or "").strip()
                       if exp_hdr:
@@ -284,11 +362,15 @@ jobs:
               "X-GitHub-Api-Version": "2022-11-28",
               "User-Agent": "StackCaliper-Token-Keepalive/1.25",
           }
+          class _NoRedir(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          opener = urllib.request.build_opener(_NoRedir(), urllib.request.ProxyHandler({}))
           exp_hdr = ""
           status_code = 0
           for att in range(3):
               try:
-                  with urllib.request.urlopen(urllib.request.Request("https://api.github.com/rate_limit", headers=hdrs, method="GET"), timeout=15) as resp:
+                  with opener.open(urllib.request.Request("https://api.github.com/rate_limit", headers=hdrs, method="GET"), timeout=15) as resp:
                       status_code = resp.status
                       exp_hdr = (resp.headers.get("github-authentication-token-expiration") or "").strip()
                       break
@@ -326,7 +408,7 @@ jobs:
                   method="POST",
               )
               try:
-                  with urllib.request.urlopen(d_req, timeout=10) as d_resp:
+                  with opener.open(d_req, timeout=10) as d_resp:
                       print("Dispatched expiry warning:", d_resp.status)
               except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
                   print(f"::warning::Failed dispatching expiry warning to core repo: {exc}")

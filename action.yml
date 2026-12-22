@@ -54,7 +54,7 @@ outputs:
     description: "Written SARIF output file path when requested"
     value: ${{ steps.scan.outputs.sarif_file }}
   live-sync-status:
-    description: "Status of 15m live rule sync (verified_ed25519, unsigned_tls_only, fallback_404, offline_fallback, disabled)"
+    description: "Status of 15m live rule sync (verified_ml_dsa_87, fallback_legacy_sig_alg, fallback_pre_1_30_0, unsigned_tls_only, fallback_404, offline_fallback, disabled)"
     value: ${{ steps.scan.outputs.live_sync_status }}
   live-rules-loaded:
     description: "Count of verified SC-LIVE-* delta rules merged during this scan"
@@ -82,7 +82,7 @@ runs:
               RUSTFLAGS RUSTDOC RUSTDOCFLAGS CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR
         for _v in $(compgen -e); do
           case "${_v}" in
-            CARGO_*|RUSTC*|RUSTDOC*|RUSTFLAGS*|RUSTUP_TOOLCHAIN|PYTHON*|DYLD_*|LD_*|GCC_EXEC_PREFIX|COMPILER_PATH|LIBRARY_PATH|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|OBJC_INCLUDE_PATH|GIT_*)
+            CARGO_*|RUSTC*|RUSTDOC*|RUSTFLAGS*|RUSTUP_TOOLCHAIN|PYTHON*|DYLD_*|LD_*|GCC_EXEC_PREFIX|COMPILER_PATH|LIBRARY_PATH|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|OBJC_INCLUDE_PATH|GIT_*|SSL_CERT_*|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|http_proxy|https_proxy|all_proxy|no_proxy)
               unset "${_v}"
               ;;
           esac
@@ -183,7 +183,8 @@ runs:
         SARIF_TMP="$(mktemp "${_TMP_BASE}/sc-sarif.XXXXXXXX")"
         JSON_TMP="$(mktemp "${_TMP_BASE}/sc-json.XXXXXXXX")"
         TARGET_OUT_TMP="$(mktemp "${_TMP_BASE}/sc-target.XXXXXXXX")"
-        trap 'rm -rf "${BUILD_TMP}" "${SUMMARY_TMP}" "${SARIF_TMP}" "${JSON_TMP}" "${TARGET_OUT_TMP}"' EXIT
+        GH_OUT_TMP="$(mktemp "${_TMP_BASE}/sc-gh-out.XXXXXXXX")"
+        trap 'rm -rf "${BUILD_TMP}" "${SUMMARY_TMP}" "${SARIF_TMP}" "${JSON_TMP}" "${TARGET_OUT_TMP}" "${GH_OUT_TMP}"' EXIT
         cd "${BUILD_TMP}"
         python3 -I -S - "${WORKSPACE_DIR}" "${INPUT_TARGET_PATH:-.}" "${INPUT_SARIF_FILE}" "${TARGET_OUT_TMP}" "${BUILD_TMP}" <<'PY'
         import os, pathlib, sys
@@ -249,7 +250,7 @@ runs:
                 print("::error::Invalid sarif-file path: control chars, backslash, leading '/', or leading '-' forbidden.")
                 sys.exit(2)
             parts = pathlib.PurePosixPath(sarif_rel).parts
-            if not parts or any(p in {".", "..", ".git"} for p in parts):
+            if not parts or any(p.lower() in {".", "..", ".git"} for p in parts):
                 print("::error::Invalid sarif-file path: must be a normalized relative path outside .git.")
                 sys.exit(2)
             cur = ws
@@ -275,20 +276,40 @@ runs:
           set +e
           LIVE_SYNC_STATUS="$(python3 -I -S - "${LIVE_RULES_FILE}" <<'PY'
         import os, stat, sys, urllib.error, urllib.parse, urllib.request
+        import json, ssl
         dest = sys.argv[1]
         url = os.environ.get("STACKCALIPER_LIVE_RULES_URL", "").strip() or "https://stackcaliper.ca/api/v1/guard/live-rules"
         u = urllib.parse.urlsplit(url)
         host = (u.hostname or "").lower()
-        ok_prod = (u.scheme == "https" and host == "stackcaliper.ca" and u.port in (None, 443))
-        ok_loop = (u.scheme == "http" and host == "127.0.0.1" and u.port is not None)
+        try:
+            u_port = u.port
+        except ValueError:
+            sys.stderr.write("[ERROR] Disallowed live rules URL port.\n")
+            sys.exit(2)
+        ok_prod = (u.scheme == "https" and host == "stackcaliper.ca" and u_port in (None, 443))
+        ok_loop = (u.scheme == "http" and host == "127.0.0.1" and u_port is not None)
         if u.username or u.password or u.query or u.fragment or u.path != "/api/v1/guard/live-rules" or not (ok_prod or ok_loop):
             sys.stderr.write("[ERROR] Disallowed live rules URL.\n")
             sys.exit(2)
         class _NoRedir(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 return None
-        opener = urllib.request.build_opener(_NoRedir)
-        req = urllib.request.Request(url, headers={"User-Agent": "StackCaliperAction/1.29.3", "Accept": "application/json"}, method="GET")
+        handlers = [_NoRedir(), urllib.request.ProxyHandler({})]
+        if ok_prod:
+            ctx = ssl.create_default_context()
+            if hasattr(ssl, "TLSVersion"):
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            handlers.append(urllib.request.HTTPSHandler(context=ctx))
+        opener = urllib.request.build_opener(*handlers)
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "StackCaliperAction/1.31.0",
+                "Accept": "application/json",
+                "Cache-Control": "no-cache",
+            },
+            method="GET",
+        )
         data = None
         try:
             with opener.open(req, timeout=3.0) as resp:
@@ -311,6 +332,25 @@ runs:
         if len(data) > 2 * 1024 * 1024:
             sys.stderr.write("[ERROR] Live rules payload exceeded 2 MiB limit.\n")
             sys.exit(2)
+        try:
+            _doc = json.loads(data.decode("utf-8"))
+        except Exception:
+            sys.stderr.write("[ERROR] Live rules payload is not valid JSON.\n")
+            sys.exit(2)
+        if isinstance(_doc, dict):
+            _alg = str(_doc.get("signature_alg") or "").strip().lower()
+            if _alg == "ed25519":
+                print("fallback_legacy_sig_alg")
+                sys.exit(0)
+            if ok_prod:
+                _cv_raw = str(_doc.get("contract_version") or "").strip()
+                try:
+                    _cv = tuple(int(p) for p in _cv_raw.split(".")[:3])
+                except ValueError:
+                    _cv = (0, 0, 0)
+                if len(_cv) == 3 and _cv < (1, 30, 0):
+                    print("fallback_pre_1_30_0")
+                    sys.exit(0)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
         fd = os.open(dest, flags, 0o600)
         try:
@@ -330,8 +370,19 @@ runs:
             echo "::error::Live rules fetch failed integrity check (exit ${FETCH_RC})."
             exit 2
           fi
+          case "${LIVE_SYNC_STATUS}" in
+            fetched|fetched_loopback|fallback_404|fallback_legacy_sig_alg|fallback_pre_1_30_0|offline_fallback|disabled) ;;
+            offline_http_[0-9][0-9][0-9]) ;;
+            *)
+              echo "::error::Unexpected live sync status token."
+              exit 2
+              ;;
+          esac
           if { [ "${LIVE_SYNC_STATUS}" = "fetched" ] || [ "${LIVE_SYNC_STATUS}" = "fetched_loopback" ]; } && [ -f "${LIVE_RULES_FILE}" ]; then
             CMD_ARGS+=(--live-rules-file "${LIVE_RULES_FILE}")
+            if [ "${INPUT_REQUIRE_LIVE_SYNC}" = "true" ]; then
+              CMD_ARGS+=(--require-live-sync --require-live-signature)
+            fi
             if [ "${LIVE_SYNC_STATUS}" = "fetched_loopback" ] && [ -n "${STACKCALIPER_LIVE_TEST_PUBKEY:-}" ]; then
               case "${STACKCALIPER_LIVE_TEST_PUBKEY}" in
                 *[!0-9a-fA-F]*|"")
@@ -339,8 +390,8 @@ runs:
                   exit 2
                   ;;
               esac
-              if [ "${#STACKCALIPER_LIVE_TEST_PUBKEY}" -ne 64 ]; then
-                echo "::error::Loopback test pubkey must be 64 hex chars."
+              if [ "${#STACKCALIPER_LIVE_TEST_PUBKEY}" -ne 5184 ]; then
+                echo "::error::Loopback test pubkey must be 5184 hex chars (FIPS 204 ML-DSA-87)."
                 exit 2
               fi
               CMD_ARGS+=(--trusted-pubkey "${STACKCALIPER_LIVE_TEST_PUBKEY}")
@@ -380,13 +431,17 @@ runs:
           SINGLE_ARGS+=(--write-sarif "${SARIF_TMP}")
         fi
         set +e
-        GITHUB_OUTPUT="" "${BIN}" "${SINGLE_ARGS[@]}" -- "${TARGET_ABS}"
+        GITHUB_OUTPUT="${GH_OUT_TMP}" "${BIN}" "${SINGLE_ARGS[@]}" -- "${TARGET_ABS}"
         RC=$?
         set -e
-        python3 -I -S - "${WORKSPACE_DIR}" "${JSON_TMP}" "${GITHUB_OUTPUT:-}" "${INPUT_SARIF_FILE}" "${SARIF_TMP}" "${RC}" "${GITHUB_STEP_SUMMARY:-}" "${SUMMARY_TMP}" "${LIVE_SYNC_STATUS}" "${LIVE_RULES_FILE}" <<'PY'
+        python3 -I -S - "${WORKSPACE_DIR}" "${JSON_TMP}" "${GITHUB_OUTPUT:-}" "${INPUT_SARIF_FILE}" "${SARIF_TMP}" "${RC}" "${GITHUB_STEP_SUMMARY:-}" "${SUMMARY_TMP}" "${LIVE_SYNC_STATUS}" "${GH_OUT_TMP}" <<'PY'
         import json, os, pathlib, stat, sys
+        _BIDI_SET = frozenset({0x200E, 0x200F, 0x061C, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069})
         def _clean(val):
-            return str(val).replace("\r", "").replace("\n", "").replace("\x00", "")
+            return "".join(
+                c for c in str(val)
+                if ord(c) >= 32 and not (127 <= ord(c) <= 159) and ord(c) not in (0x2028, 0x2029) and ord(c) not in _BIDI_SET
+            )
         def _safe_append_file(path_str, payload_bytes):
             if not path_str:
                 return
@@ -439,18 +494,28 @@ runs:
         sum_path = sys.argv[7]
         sum_tmp = sys.argv[8]
         live_st_arg = sys.argv[9] if len(sys.argv) > 9 else "disabled"
-        live_file_arg = sys.argv[10] if len(sys.argv) > 10 else ""
+        gh_out_tmp = sys.argv[10] if len(sys.argv) > 10 else ""
         live_cnt_val = 0
-        if rc_val in (0, 1) and live_st_arg == "fetched" and live_file_arg and os.path.isfile(live_file_arg):
+        if gh_out_tmp and os.path.isfile(gh_out_tmp):
+            kv = {}
             try:
-                with open(live_file_arg, encoding="utf-8") as lfh:
-                    ldoc = json.load(lfh)
-                if not isinstance(ldoc, dict):
-                    raise ValueError("live rules document must be a JSON object")
-                live_cnt_val = len(ldoc.get("live_rules") or [])
-                live_st_arg = "verified_ed25519" if ldoc.get("signature_alg") == "ed25519" else "unsigned_tls_only"
+                with open(gh_out_tmp, encoding="utf-8") as gfh:
+                    for raw_line in gfh:
+                        line = raw_line.rstrip("\r\n")
+                        if "=" in line:
+                            k, v = line.split("=", 1)
+                            kv[k.strip()] = v.strip()
             except Exception:
-                live_st_arg = "invalid"
+                kv = {}
+            if kv.get("live_sync_status"):
+                live_st_arg = kv["live_sync_status"]
+            if kv.get("live_rules_loaded"):
+                try:
+                    live_cnt_val = int(kv["live_rules_loaded"])
+                except ValueError:
+                    live_cnt_val = 0
+        if live_st_arg == "fetched":
+            live_st_arg = "invalid"
         written_sarif = ""
         if sarif_rel and rc_val in (0, 1):
             if os.path.getsize(sarif_tmp) <= 0:

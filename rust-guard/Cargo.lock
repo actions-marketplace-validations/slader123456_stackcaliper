@@ -4,4 +4,4 @@ version = 4
 
 [[package]]
 name = "stackcaliper-guard"
-version = "1.23.0"
+version = "1.29.3"

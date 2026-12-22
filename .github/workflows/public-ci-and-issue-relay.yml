@@ -10,17 +10,24 @@ on:
     branches: ["main"]
   issues:
     types: ["opened"]
+  schedule:
+    - cron: "17 8 * * 1"
+  workflow_dispatch: {}
+
+concurrency:
+  group: public-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
   rust-guard-ci:
-    if: github.event_name != 'issues'
+    if: (github.event_name == 'push') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)
     permissions:
       contents: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    runs-on: [self-hosted, linux, x64, fast-lxc]
+    timeout-minutes: 60
     outputs:
       risk_score: ${{ steps.self_audit.outputs.risk-score }}
       raw_risk_score: ${{ steps.self_audit.outputs.raw-risk-score }}
@@ -29,6 +36,13 @@ jobs:
       remediation_sla: ${{ steps.self_audit.outputs.remediation-sla }}
       active_rules_checked: ${{ steps.self_audit.outputs.active-rules-checked }}
     steps:
+      - name: Sanitize persistent self-hosted workspace before checkout
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_WORKSPACE:-}" ] && [ -d "${GITHUB_WORKSPACE}" ] && [ "${GITHUB_WORKSPACE}" != "/" ]; then
+            find "${GITHUB_WORKSPACE}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          fi
+
       - name: Checkout public repo
         id: checkout
         continue-on-error: true
@@ -61,10 +75,17 @@ jobs:
 
       - name: Ensure cargo toolchain & run Guard tests, lint, fixtures, and OpenAPI checks
         run: |
-          export PATH="${HOME}/.cargo/bin:${PATH}"
+          set -euo pipefail
+          export PATH="${HOME}/.local/bin:${HOME}/.cargo/bin:${PATH}"
           if ! command -v cargo >/dev/null 2>&1; then
-            echo "::error::Rust cargo toolchain not found in PATH."
-            exit 2
+            TMP_RUST="$(mktemp -d "${RUNNER_TEMP:-/tmp}/sc-pub-rustup.XXXXXXXX")"
+            trap 'rm -rf "${TMP_RUST}"' EXIT
+            RUSTUP_URL="https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init"
+            RUSTUP_SHA256="20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c"
+            curl -fsSL --retry 4 --retry-all-errors --connect-timeout 15 --max-time 120 -o "${TMP_RUST}/rustup-init" "${RUSTUP_URL}"
+            echo "${RUSTUP_SHA256}  ${TMP_RUST}/rustup-init" | sha256sum -c -
+            chmod 0755 "${TMP_RUST}/rustup-init"
+            "${TMP_RUST}/rustup-init" -y --no-modify-path --profile minimal --default-toolchain stable --component clippy
           fi
           if ! cargo clippy --version >/dev/null 2>&1; then
             rustup component add --component clippy || rustup component add clippy
@@ -91,11 +112,11 @@ jobs:
 
   pr-review-comment:
     needs: [rust-guard-ci]
-    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: always() && !cancelled() && needs.rust-guard-ci.result != 'cancelled' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false
     permissions:
       pull-requests: write
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    runs-on: [self-hosted, linux, x64, fast-lxc]
+    timeout-minutes: 60
     steps:
       - name: Request Copilot automated PR review & post Guard report on same-repo PRs
         env:
@@ -120,7 +141,7 @@ jobs:
               "Authorization": f"Bearer {token}",
               "X-GitHub-Api-Version": "2022-11-28",
               "Content-Type": "application/json",
-              "User-Agent": "StackCaliper-Public-CI/1.23",
+              "User-Agent": "StackCaliper-Public-CI/1.25",
           }
           def gh_api(method, url, payload=None):
               data = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -177,8 +198,8 @@ jobs:
   relay-issue-to-core:
     if: github.event_name == 'issues'
     permissions: {}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    runs-on: [self-hosted, linux, x64, fast-lxc]
+    timeout-minutes: 60
     steps:
       - name: Dispatch sanitized issue metadata to stackcaliper-core
         env:
@@ -190,7 +211,7 @@ jobs:
           ISSUE_URL: ${{ github.event.issue.html_url }}
         run: |
           python3 -I -S - <<'PY'
-          import json, os, urllib.error, urllib.request
+          import datetime, json, os, time, urllib.error, urllib.request
           token = (os.environ.get("CORE_DISPATCH_PAT") or "").strip()
           if not token:
               print("::warning::CORE_DISPATCH_PAT secret is not set; skipping private core dispatch.")
@@ -212,26 +233,101 @@ jobs:
                   "Accept": "application/vnd.github+json",
                   "Content-Type": "application/json",
                   "Authorization": f"Bearer {token}",
-                  "User-Agent": "StackCaliper-Issue-Relay/1.5",
+                  "User-Agent": "StackCaliper-Issue-Relay/1.25",
               },
               method="POST",
           )
-          import time
-          last_err = None
           for attempt in range(3):
               try:
                   with urllib.request.urlopen(req, timeout=10) as resp:
                       print("Dispatched status:", resp.status)
-                      last_err = None
+                      exp_hdr = (resp.headers.get("github-authentication-token-expiration") or "").strip()
+                      if exp_hdr:
+                          try:
+                              exp_dt = datetime.datetime.strptime(exp_hdr, "%Y-%m-%d %H:%M:%S UTC").replace(tzinfo=datetime.timezone.utc)
+                              days_rem = (exp_dt - datetime.datetime.now(datetime.timezone.utc)).total_seconds() / 86400.0
+                              if days_rem <= 7:
+                                  print(f"::error::CORE_DISPATCH_PAT expires in {days_rem:.1f}d ({exp_hdr}). Renew with No expiration.")
+                              elif days_rem <= 21:
+                                  print(f"::warning::CORE_DISPATCH_PAT expires in {days_rem:.1f}d ({exp_hdr}). Renew with No expiration.")
+                          except ValueError:
+                              pass
                       break
               except urllib.error.HTTPError as exc:
-                  last_err = exc
                   if exc.code not in (429, 500, 502, 503, 504) or attempt == 2:
                       raise SystemExit(f"Core issue relay failed with HTTP {exc.code}.")
                   time.sleep(2 ** attempt)
               except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                  last_err = exc
                   if attempt == 2:
                       raise SystemExit(f"Core issue relay transport error: {exc}")
                   time.sleep(2 ** attempt)
+          PY
+
+  relay-token-health:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    permissions: {}
+    runs-on: [self-hosted, linux, x64, fast-lxc]
+    timeout-minutes: 60
+    steps:
+      - name: Keep CORE_DISPATCH_PAT active and alert stackcaliper-core if expiring
+        env:
+          CORE_DISPATCH_PAT: ${{ secrets.CORE_DISPATCH_PAT }}
+        run: |
+          python3 -I -S - <<'PY'
+          import datetime, json, os, time, urllib.error, urllib.request
+          token = (os.environ.get("CORE_DISPATCH_PAT") or "").strip()
+          if not token:
+              raise SystemExit("::error::CORE_DISPATCH_PAT secret is missing on public repository.")
+          hdrs = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": f"Bearer {token}",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "StackCaliper-Token-Keepalive/1.25",
+          }
+          exp_hdr = ""
+          status_code = 0
+          for att in range(3):
+              try:
+                  with urllib.request.urlopen(urllib.request.Request("https://api.github.com/rate_limit", headers=hdrs, method="GET"), timeout=15) as resp:
+                      status_code = resp.status
+                      exp_hdr = (resp.headers.get("github-authentication-token-expiration") or "").strip()
+                      break
+              except urllib.error.HTTPError as exc:
+                  status_code = exc.code
+                  if exc.code in (429, 500, 502, 503, 504) and att < 2:
+                      time.sleep(2 ** att)
+                      continue
+                  raise SystemExit(f"::error::CORE_DISPATCH_PAT keep-alive probe failed with HTTP {exc.code}.")
+              except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                  if att == 2:
+                      raise SystemExit(f"::error::CORE_DISPATCH_PAT keep-alive transport error: {exc}")
+                  time.sleep(2 ** att)
+          print("Keep-alive status:", status_code, "expiration:", exp_hdr or "never")
+          if not exp_hdr:
+              raise SystemExit(0)
+          try:
+              exp_dt = datetime.datetime.strptime(exp_hdr, "%Y-%m-%d %H:%M:%S UTC").replace(tzinfo=datetime.timezone.utc)
+          except ValueError:
+              print(f"::warning::Unrecognized expiration header format: {exp_hdr}")
+              raise SystemExit(0)
+          days_rem = (exp_dt - datetime.datetime.now(datetime.timezone.utc)).total_seconds() / 86400.0
+          if days_rem <= 21:
+              sev = "error" if days_rem <= 7 else "warning"
+              detail = f"CORE_DISPATCH_PAT expires in {days_rem:.1f}d ({exp_hdr})."
+              print(f"::{sev}::{detail}")
+              payload = json.dumps({
+                  "event_type": "public_token_expiry_warning",
+                  "client_payload": {"source": "public_repo_keepalive", "detail": detail},
+              }).encode("utf-8")
+              d_req = urllib.request.Request(
+                  "https://api.github.com/repos/slader123456/stackcaliper-core/dispatches",
+                  data=payload,
+                  headers={**hdrs, "Content-Type": "application/json"},
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(d_req, timeout=10) as d_resp:
+                      print("Dispatched expiry warning:", d_resp.status)
+              except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
+                  print(f"::warning::Failed dispatching expiry warning to core repo: {exc}")
           PY

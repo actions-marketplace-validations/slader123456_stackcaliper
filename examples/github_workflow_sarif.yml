@@ -12,6 +12,7 @@ permissions:
 jobs:
   stackcaliper-guard:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -20,7 +21,7 @@ jobs:
 
       - name: Run StackCaliper Guard Action
         id: guard
-        uses: slader123456/stackcaliper@c4736d47023d39b1f02b0555f0e07d047ec17a6d # v1
+        uses: slader123456/stackcaliper@a285bc2b798e084ab6762079a744a4c602eaf934 # v1
         with:
           target-path: "."
           output-format: "sarif"

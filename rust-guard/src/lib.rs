@@ -1,6 +1,6 @@
 //! StackCaliper zero-dependency static repository scanner for PR gates and local CLI checks.
 //!
-//! SCRIPT_VERSION = "1.23.0"
+//! SCRIPT_VERSION = "1.29.3"
 //! ROOT_CAUSE_HISTORY:
 //! - RCH-RUST-GUARD-001: Python-only scanner required Python 3.11+ inside every target CI runner.
 //!   Invariant: Compile a self-contained std-only Rust binary implementing full parity across SC-* rules and SARIF 2.1.0.
@@ -22,14 +22,69 @@
 //!   Invariant: Use tracked-source-aware GitRepoState with O(N*M) gitignore(5) matching (skipping only .git unconditionally), zero-dependency structured manifest dependency extraction, nested action.yml/.github/workflows detection plus node12/16/20 using: checks, shared sanitize_log_field neutralizing C0/C1/bidi/'::'/'##[', raw-line SC-CRED-* matching, universal CR/LF/CRLF splitting, single bounded 32 MiB reads with 200k file cap, UTF-8/UTF-16 BOM decoding, inline findings_to_json formatting without standalone file_path line, RFC 3986 relative SARIF URIs with uriBaseId=%SRCROOT%, and SCRIPT_VERSION 1.22.0 parity with scanner.py.
 //! - RCH-RUST-GUARD-010: 100x CWE audit exposed skipped SC-SEC-001 scans in wrangler configs, non-O_NOFOLLOW reads and symlinked .git pointers, sparse-index sdir/tree entries, nested .git parent-ignore leakage, missing ancestor dir ignore propagation, O(N^2) unclosed paren rescanning, unbounded .gitignore/findings/Markdown tables, backslash GFM table breakout, missing json_escape C1/bidi/line-sep escaping, case-sensitive filename/rule checks, non-UTF-8 lossy filename gaps, broken dot/URI secret tails, missing pnpm-lock/setup.py/pom.xml/build.gradle/csproj extraction, strict JSON surrogate/control/leading-zero gaps, and YAML/word-boundary/python-version parity gaps.
 //!   Invariant: Enforce Unix O_NOFOLLOW+is_file bounded reads, reject symlinked .git/gitdir and sdir/0o040000 index entries, scan wrangler raw lines for SC-SEC-001, isolate nested .git dirs, check ancestor dir ignores, cap gitignore (64 KiB/2048 rules/512 chars), spec buffers (16 KiB incremental paren delta), findings (50k), and Markdown rows (200), escape backslash before pipe in Markdown cells, escape C1/bidi/U+2028/U+2029 in json_escape, enforce strict JSON surrogate/control/leading-zero parsing, support dot/URI secret tails and structured pnpm/setup.py/pom/gradle/csproj extraction, use to_string_lossy filenames and ASCII-CI workflow/model/filename checks, and align SCRIPT_VERSION 1.23.0 1:1 with scanner.py.
+//! - RCH-RUST-GUARD-011: Public Code Scanning alerts #20-#25 and P1-P9 flagged skipped non-.git symlinks (CWE-693), unbounded finding pushes and line/path/node/entry limits (CWE-400), literal ##[/:: delimiters in JSON/SARIF stdout (CWE-74), fail-open JSON/TOML manifest parsing (CWE-636), pre-open FIFO hangs, XML cross-line comments, symlinked gitdir ancestors, and workspace: pnpm/YAML whitespace gaps.
+//!   Invariant: Resolve non-.git symlinks strictly inside scan root with visited_dirs cycle guard and logical_path classification while reading with O_NOFOLLOW, enforce push_finding (MAX_FINDINGS=10k), MAX_REL_PATH_BYTES=4096, MAX_FILE_LINES=500k, MAX_JSON_NODES=500k, MAX_VISITED_DIRS=50k, MAX_DIR_ENTRIES=100k, MAX_GIT_INDEX_ENTRIES=500k, and MAX_MANIFEST_DEPS=100k, emit lossless \u0023/\u003a for consecutive ## and :: in json_escape and neutralize them in sanitize_ctrl_md, enforce strict RFC 8259 LineJsonParser + UTF-8/16 JSON manifest decoding + fail-closed extract_manifest_dependencies, pre-lstat before open(), walk gitdir ancestors with lstat, strip XML comments across lines, strip YAML comments on ASCII space/tab only, support workspace: pnpm 2/4-space entries, and align SCRIPT_VERSION 1.24.0 1:1 with scanner.py.
+//! - RCH-RUST-GUARD-012: Release v1.25.0 synchronizes Guard version parity alongside Python scanner.py bounded line-splitting fix, self-hosted fast-lxc runner migration, and token-lifecycle governance.
+//!   Invariant: Keep SCRIPT_VERSION 1.25.0 aligned 1:1 with Cargo.toml, Cargo.lock, and src/stackcaliper/guard/scanner.py.
+//! - RCH-RUST-GUARD-013: Single-threaded compiled rule scanning checked all rules against every line across all files.
+//!   Invariant: Prefilter line_rules against whole-file text/lower_text after bounded line splitting and execute Phase 2 candidate scanning with std::thread::scope + AtomicUsize work-stealing, returning lowest-index errors and byte-identical sorted deduplicated output matching SCRIPT_VERSION 1.26.0.
+//! - RCH-RUST-GUARD-014: CWE-400/636/693/61/74 audit flagged post-loop MAX_MANIFEST_DEPS checks, silent MAX_MANIFEST_SPEC_BYTES skips, unclosed pom.xml/csproj EOF states, single-line /* */ token fusion, empty .git/index paths, fail-open .gitignore errors, symlink-into-ignored-dir skipping, root-ancestor .git false rejection, unjoined panics, missing MAX_TOTAL_SCANNED_BYTES, unsanitized Markdown rule_id/level, and non-atomic test temp dirs.
+//!   Invariant: Enforce push_dep before every insert, fail closed on manifest/XML/comment overflows, push space for single-line /* */, reject empty index paths, cache Rc<[GitignoreRule]> failing closed on non-NotFound/symlink .gitignore, disable gitignore skip inside symlink subtrees, check .git relative to root, enforce 256 MiB total scan budget and scan_repository_with_workers with fail-closed thread joins, sanitize Markdown rule_id/level, and keep SCRIPT_VERSION 1.27.0 aligned 1:1 with scanner.py.
+//! - RCH-RUST-GUARD-015: Release v1.28.0 expands compiled generated_rules.rs past 1,950 synced catalog rules and locks 7-way version parity with contracts.py and Python scanner.py.
+//!   Invariant: Keep SCRIPT_VERSION 1.28.0 aligned 1:1 with Cargo.toml, Cargo.lock, contracts.py, and src/stackcaliper/guard/scanner.py.
+//! - RCH-RUST-GUARD-016: PR Guard lacked zero-dependency cryptographic verification for live 15m SC-LIVE-* rules synced from /api/v1/guard/live-rules.
+//!   Invariant: Implement zero-crate, zero-unsafe FIPS 180-4 SHA-256/512 and strict RFC 8032 Ed25519 verification over injective length-prefixed SC-GUARD-LIVE-V1 transcripts, enforce closed schema/control-char/needle anti-DoS bounds, add additive live-overlay scanning APIs, and lock SCRIPT_VERSION 1.29.0.
+//! - RCH-RUST-GUARD-017: TRUSTED_GUARD_PUBKEYS was empty pending founder key provisioning and version lock moved to 1.29.1.
+//!   Invariant: Pin founder Ed25519 public key 8a68fc5f83b2edbc48f7bb65a97f176fdd29b128369e00410ec9abde2d2461b4 in TRUSTED_GUARD_PUBKEYS and lock SCRIPT_VERSION 1.29.1 1:1 with contracts.py and scanner.py.
+//! - RCH-RUST-GUARD-018: Release v1.29.2 synchronizes 7-way CONTRACT_VERSION with Run 50981336672 Edge/Python/Rust manifest-pin Guard parity and CI promotion hardening.
+//!   Invariant: Lock SCRIPT_VERSION 1.29.2 1:1 with Cargo.toml, Cargo.lock, contracts.py, and src/stackcaliper/guard/scanner.py.
+//! - RCH-RUST-GUARD-019: Release v1.29.3 synchronizes 7-way CONTRACT_VERSION with Run 51075884537 multi-metal PoP convergence barrier and RFC 9110 multi-ETag parity.
+//!   Invariant: Lock SCRIPT_VERSION 1.29.3 1:1 with Cargo.toml, Cargo.lock, contracts.py, and src/stackcaliper/guard/scanner.py.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub const SCRIPT_VERSION: &str = "1.23.0";
+pub const SCRIPT_VERSION: &str = "1.29.3";
+pub const TRUSTED_GUARD_PUBKEYS: &[&str] = &["8a68fc5f83b2edbc48f7bb65a97f176fdd29b128369e00410ec9abde2d2461b4"];
+pub const LIVE_GUARD_SCHEMA_VERSION: &str = "1.0.0";
+pub const LIVE_GUARD_MAX_RULES: usize = 64;
+pub const LIVE_GUARD_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveOverlayRule {
+    pub id: String,
+    pub category: String,
+    pub scope: String,
+    pub match_kind: String,
+    pub needle: String,
+    pub min_tail: usize,
+    pub level: String,
+    pub name: String,
+    pub message: String,
+    pub remediation: String,
+    pub short_description: String,
+    pub monthly_savings_usd: i64,
+    pub source_url: String,
+    pub observed_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveRulesMetadata {
+    pub schema_version: String,
+    pub contract_version: String,
+    pub polled_at: String,
+    pub poll_generation: u64,
+    pub refresh_interval_seconds: u64,
+    pub base_rule_count: u64,
+    pub live_rule_count: usize,
+    pub rules_sha256: String,
+    pub signature_status: String,
+}
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
 const OS_O_NOFOLLOW: i32 = 0x0100;
@@ -181,8 +236,39 @@ const MAX_GITIGNORE_BYTES: usize = 64 * 1024;
 const MAX_GITIGNORE_RULES: usize = 2_048;
 const MAX_GITIGNORE_PAT_LEN: usize = 512;
 const MAX_MANIFEST_SPEC_BYTES: usize = 16 * 1024;
-const MAX_FINDINGS: usize = 50_000;
+const MAX_FINDINGS: usize = 10_000;
+const MAX_REL_PATH_BYTES: usize = 4_096;
+const MAX_FILE_LINES: usize = 500_000;
+const MAX_JSON_NODES: usize = 500_000;
+const MAX_VISITED_DIRS: usize = 50_000;
+const MAX_DIR_ENTRIES: usize = 100_000;
+const MAX_GIT_INDEX_ENTRIES: usize = 500_000;
+const MAX_MANIFEST_DEPS: usize = 100_000;
+const MAX_TOTAL_SCANNED_BYTES: usize = 256 * 1024 * 1024;
+const MAX_XML_BUF_BYTES: usize = 64 * 1024;
 const MAX_MARKDOWN_FINDINGS: usize = 200;
+
+fn push_dep(deps: &mut Vec<DepEntry>, entry: DepEntry) -> io::Result<()> {
+    if deps.len() >= MAX_MANIFEST_DEPS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"),
+        ));
+    }
+    deps.push(entry);
+    Ok(())
+}
+
+fn push_finding(findings: &mut Vec<GuardFinding>, finding: GuardFinding) -> io::Result<()> {
+    if findings.len() >= MAX_FINDINGS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Guard findings exceed maximum safe limit ({MAX_FINDINGS})"),
+        ));
+    }
+    findings.push(finding);
+    Ok(())
+}
 
 fn is_bidi_char(code: u32) -> bool {
     matches!(
@@ -254,6 +340,93 @@ fn split_universal_lines(text: &str) -> Vec<&str> {
     lines
 }
 
+fn split_universal_lines_bounded(text: &str, max_lines: usize) -> io::Result<Vec<&str>> {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < n {
+        if bytes[i] == b'\r' {
+            if lines.len() >= max_lines {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("File line count exceeds maximum safe limit ({max_lines})"),
+                ));
+            }
+            lines.push(&text[start..i]);
+            if i + 1 < n && bytes[i + 1] == b'\n' {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            start = i;
+        } else if bytes[i] == b'\n' {
+            if lines.len() >= max_lines {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("File line count exceeds maximum safe limit ({max_lines})"),
+                ));
+            }
+            lines.push(&text[start..i]);
+            i += 1;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if start < n {
+        if lines.len() >= max_lines {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("File line count exceeds maximum safe limit ({max_lines})"),
+            ));
+        }
+        lines.push(&text[start..n]);
+    }
+    Ok(lines)
+}
+
+fn decode_json_manifest_strict(raw: &[u8], path: &Path) -> io::Result<String> {
+    if let Some(rest) = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        std::str::from_utf8(rest).map(|s| s.to_string()).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Invalid UTF-8 JSON manifest: {}", sanitize_log_field(&path.to_string_lossy())),
+            )
+        })
+    } else if let Some(rest) = raw.strip_prefix(&[0xFF, 0xFE]) {
+        if !rest.len().is_multiple_of(2) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Truncated UTF-16LE JSON manifest"));
+        }
+        let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|&p| u16::from_le_bytes(p)).collect();
+        String::from_utf16(&units).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Invalid UTF-16LE JSON manifest: {}", sanitize_log_field(&path.to_string_lossy())),
+            )
+        })
+    } else if let Some(rest) = raw.strip_prefix(&[0xFE, 0xFF]) {
+        if !rest.len().is_multiple_of(2) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Truncated UTF-16BE JSON manifest"));
+        }
+        let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|&p| u16::from_be_bytes(p)).collect();
+        String::from_utf16(&units).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Invalid UTF-16BE JSON manifest: {}", sanitize_log_field(&path.to_string_lossy())),
+            )
+        })
+    } else {
+        std::str::from_utf8(raw).map(|s| s.to_string()).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Invalid UTF-8 JSON manifest: {}", sanitize_log_field(&path.to_string_lossy())),
+            )
+        })
+    }
+}
+
 fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> String {
     let (pairs, rem) = bytes.as_chunks::<2>();
     let units = pairs.iter().map(|&pair| {
@@ -285,6 +458,25 @@ fn decode_scannable_bytes(raw: &[u8]) -> String {
 }
 
 fn read_bounded_bytes(path: &Path, max_bytes: usize) -> io::Result<Vec<u8>> {
+    let pre_meta = fs::symlink_metadata(path)?;
+    if pre_meta.file_type().is_symlink() || !pre_meta.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "Refusing to read non-regular file: {}",
+                sanitize_log_field(&path.to_string_lossy())
+            ),
+        ));
+    }
+    if pre_meta.len() > max_bytes as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "File exceeds maximum scannable size ({max_bytes} bytes): {}",
+                sanitize_log_field(&path.to_string_lossy())
+            ),
+        ));
+    }
     let mut opts = OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]
@@ -293,11 +485,21 @@ fn read_bounded_bytes(path: &Path, max_bytes: usize) -> io::Result<Vec<u8>> {
         opts.custom_flags(OS_O_NOFOLLOW);
     }
     let file = opts.open(path)?;
-    if !file.metadata()?.file_type().is_file() {
+    let fmeta = file.metadata()?;
+    if !fmeta.file_type().is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
                 "Refusing to read non-regular file: {}",
+                sanitize_log_field(&path.to_string_lossy())
+            ),
+        ));
+    }
+    if fmeta.len() > max_bytes as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "File exceeds maximum scannable size ({max_bytes} bytes): {}",
                 sanitize_log_field(&path.to_string_lossy())
             ),
         ));
@@ -554,7 +756,7 @@ fn strip_workflow_yaml_comment(
             in_sq = true;
         } else if b == b'"' {
             in_dq = true;
-        } else if b == b'#' && (i == 0 || bytes[i - 1].is_ascii_whitespace()) {
+        } else if b == b'#' && (i == 0 || matches!(bytes[i - 1], b' ' | b'\t')) {
             cut = i;
             break;
         }
@@ -647,7 +849,7 @@ fn sanitize_ctrl_md(text: &str) -> String {
             out.push(ch);
         }
     }
-    out
+    out.replace("::", ":\\x3a").replace("##[", "#\\x23[")
 }
 
 fn sanitize_md_cell(text: &str) -> String {
@@ -681,17 +883,27 @@ pub fn finding_points(level: &str) -> u32 {
 }
 
 pub fn finding_category(rule_id: &str) -> &'static str {
-    if rule_id.starts_with("SC-ADV-") || rule_id.starts_with("SC-CVE-") {
+    if rule_id.starts_with("SC-ADV-")
+        || rule_id.starts_with("SC-CVE-")
+        || rule_id.starts_with("SC-LIVE-ADV-")
+    {
         "advisories"
     } else if rule_id.starts_with("SC-EOL-")
         || rule_id.starts_with("SC-PY-")
         || rule_id.starts_with("SC-NODE-")
         || rule_id.starts_with("SC-PAY-")
+        || rule_id.starts_with("SC-LIVE-EOL-")
     {
         "eol_sunsets"
-    } else if rule_id.starts_with("SC-MODEL-") || rule_id.starts_with("SC-AI-") {
+    } else if rule_id.starts_with("SC-MODEL-")
+        || rule_id.starts_with("SC-AI-")
+        || rule_id.starts_with("SC-LIVE-MODEL-")
+    {
         "ai_cost_drift"
-    } else if rule_id.starts_with("SC-CRED-") || rule_id.starts_with("SC-SEC-") {
+    } else if rule_id.starts_with("SC-CRED-")
+        || rule_id.starts_with("SC-SEC-")
+        || rule_id.starts_with("SC-LIVE-CRED-")
+    {
         "secrets_credentials"
     } else {
         "iac_ci_security"
@@ -788,7 +1000,7 @@ struct ParsedManifestRule {
 }
 
 fn parse_manifest_rule_needle(rule_id: &str, needle: &str) -> Option<ParsedManifestRule> {
-    let is_eol = rule_id.starts_with("SC-EOL-");
+    let is_eol = rule_id.starts_with("SC-EOL-") || rule_id.starts_with("SC-LIVE-EOL-");
     let n = needle.trim().to_ascii_lowercase();
     if let Some((pkg, ver)) = n.split_once("==") {
         return Some(ParsedManifestRule {
@@ -1004,7 +1216,7 @@ fn extract_key_quoted_eq(code: &str, key: &str) -> Option<String> {
     extract_first_quoted_value(after_eq)
 }
 
-fn parse_pep508_spec(raw: &str, line: usize, deps: &mut Vec<DepEntry>) {
+fn parse_pep508_spec(raw: &str, line: usize, deps: &mut Vec<DepEntry>) -> io::Result<()> {
     let no_cmt = strip_hash_comment_outside_quotes(raw);
     let s = no_cmt.split(';').next().unwrap_or("").trim();
     if s.is_empty()
@@ -1013,11 +1225,11 @@ fn parse_pep508_spec(raw: &str, line: usize, deps: &mut Vec<DepEntry>) {
         || s.starts_with("http://")
         || s.starts_with("https://")
     {
-        return;
+        return Ok(());
     }
     let bytes = s.as_bytes();
     if !bytes[0].is_ascii_alphanumeric() {
-        return;
+        return Ok(());
     }
     let mut i = 0usize;
     while i < bytes.len()
@@ -1030,7 +1242,7 @@ fn parse_pep508_spec(raw: &str, line: usize, deps: &mut Vec<DepEntry>) {
         if let Some(close_rel) = s[i..].find(']') {
             i += close_rel + 1;
         } else {
-            return;
+            return Ok(());
         }
     }
     let mut rest = s[i..].trim();
@@ -1038,7 +1250,7 @@ fn parse_pep508_spec(raw: &str, line: usize, deps: &mut Vec<DepEntry>) {
         rest = inner.trim();
     }
     if rest.is_empty() {
-        return;
+        return Ok(());
     }
     for clause in rest.split(',') {
         let c = clause.trim();
@@ -1069,13 +1281,14 @@ fn parse_pep508_spec(raw: &str, line: usize, deps: &mut Vec<DepEntry>) {
             continue;
         }
         let ver = v_part[..vi].trim_start_matches(['v', 'V']).to_ascii_lowercase();
-        deps.push(DepEntry {
+        push_dep(deps, DepEntry {
             pkg: pkg.clone(),
             version: ver,
             op: op.to_string(),
             line,
-        });
+        })?;
     }
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -1091,6 +1304,7 @@ struct LineJsonParser<'a> {
     pos: usize,
     line: usize,
     depth: usize,
+    nodes: usize,
 }
 
 impl<'a> LineJsonParser<'a> {
@@ -1100,6 +1314,7 @@ impl<'a> LineJsonParser<'a> {
             pos: 0,
             line: 1,
             depth: 0,
+            nodes: 0,
         }
     }
 
@@ -1159,18 +1374,37 @@ impl<'a> LineJsonParser<'a> {
                         let hx = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
                             .map_err(|_| ())?;
                         let cp = u32::from_str_radix(hx, 16).map_err(|_| ())?;
-                        if let Some(ch) = char::from_u32(cp) {
+                        self.pos += 4;
+                        if (0xD800..=0xDBFF).contains(&cp) {
+                            if self.pos + 6 > self.bytes.len()
+                                || self.bytes[self.pos] != b'\\'
+                                || self.bytes[self.pos + 1] != b'u'
+                            {
+                                return Err(());
+                            }
+                            let lhx = std::str::from_utf8(&self.bytes[self.pos + 2..self.pos + 6])
+                                .map_err(|_| ())?;
+                            let low = u32::from_str_radix(lhx, 16).map_err(|_| ())?;
+                            if !(0xDC00..=0xDFFF).contains(&low) {
+                                return Err(());
+                            }
+                            self.pos += 6;
+                            let full = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+                            let ch = char::from_u32(full).ok_or(())?;
+                            out.push(ch);
+                        } else if (0xDC00..=0xDFFF).contains(&cp) {
+                            return Err(());
+                        } else {
+                            let ch = char::from_u32(cp).ok_or(())?;
                             out.push(ch);
                         }
-                        self.pos += 4;
                     }
-                    _ => out.push(esc as char),
+                    _ => return Err(()),
                 }
                 plain_start = self.pos;
+            } else if b < 0x20 {
+                return Err(());
             } else {
-                if b == b'\n' {
-                    self.line += 1;
-                }
                 self.pos += 1;
             }
         }
@@ -1190,6 +1424,10 @@ impl<'a> LineJsonParser<'a> {
     fn parse_value(&mut self) -> Result<(LineJsonVal, usize), ()> {
         self.skip_ws();
         if self.pos >= self.bytes.len() {
+            return Err(());
+        }
+        self.nodes += 1;
+        if self.nodes > MAX_JSON_NODES {
             return Err(());
         }
         let ln = self.line;
@@ -1281,13 +1519,50 @@ impl<'a> LineJsonParser<'a> {
                 Ok((LineJsonVal::Other, ln))
             }
             b'-' | b'0'..=b'9' => {
-                while self.pos < self.bytes.len()
-                    && matches!(
-                        self.bytes[self.pos],
-                        b'0'..=b'9' | b'.' | b'-' | b'+' | b'e' | b'E'
-                    )
-                {
+                if self.bytes[self.pos] == b'-' {
                     self.pos += 1;
+                    if self.pos >= self.bytes.len() {
+                        return Err(());
+                    }
+                }
+                match self.bytes[self.pos] {
+                    b'0' => {
+                        self.pos += 1;
+                        if self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                            return Err(());
+                        }
+                    }
+                    b'1'..=b'9' => {
+                        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                            self.pos += 1;
+                        }
+                    }
+                    _ => return Err(()),
+                }
+                if self.pos < self.bytes.len() && self.bytes[self.pos] == b'.' {
+                    self.pos += 1;
+                    let mut fdig = false;
+                    while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                        fdig = true;
+                        self.pos += 1;
+                    }
+                    if !fdig {
+                        return Err(());
+                    }
+                }
+                if self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b'e' | b'E') {
+                    self.pos += 1;
+                    if self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b'+' | b'-') {
+                        self.pos += 1;
+                    }
+                    let mut edig = false;
+                    while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                        edig = true;
+                        self.pos += 1;
+                    }
+                    if !edig {
+                        return Err(());
+                    }
                 }
                 Ok((LineJsonVal::Other, ln))
             }
@@ -1296,7 +1571,7 @@ impl<'a> LineJsonParser<'a> {
     }
 }
 
-fn add_npm_dep(raw_pkg: &str, raw_spec: &str, line: usize, deps: &mut Vec<DepEntry>) {
+fn add_npm_dep(raw_pkg: &str, raw_spec: &str, line: usize, deps: &mut Vec<DepEntry>) -> io::Result<()> {
     let mut pkg = raw_pkg;
     let mut spec = raw_spec.trim();
     if let Some(rest) = spec.strip_prefix("npm:") {
@@ -1308,7 +1583,7 @@ fn add_npm_dep(raw_pkg: &str, raw_spec: &str, line: usize, deps: &mut Vec<DepEnt
         }
     }
     if pkg.is_empty() || spec.is_empty() {
-        return;
+        return Ok(());
     }
     let (op, ver) = split_version_op(spec);
     let ver_clean = ver
@@ -1320,41 +1595,44 @@ fn add_npm_dep(raw_pkg: &str, raw_spec: &str, line: usize, deps: &mut Vec<DepEnt
         .unwrap_or("")
         .trim();
     if !ver_clean.is_empty() {
-        deps.push(DepEntry {
+        push_dep(deps, DepEntry {
             pkg: normalize_pkg(pkg),
             version: ver_clean.to_ascii_lowercase(),
             op: op.to_string(),
             line,
-        });
+        })?;
     }
+    Ok(())
 }
 
-fn walk_json_dep_map(items: &[(String, usize, LineJsonVal, usize)], deps: &mut Vec<DepEntry>) {
+fn walk_json_dep_map(items: &[(String, usize, LineJsonVal, usize)], deps: &mut Vec<DepEntry>) -> io::Result<()> {
     for (k, kline, v, _) in items {
         match v {
-            LineJsonVal::Str(s) => add_npm_dep(k, s, *kline, deps),
-            LineJsonVal::Obj(nested) => walk_json_dep_map(nested, deps),
+            LineJsonVal::Str(s) => add_npm_dep(k, s, *kline, deps)?,
+            LineJsonVal::Obj(nested) => walk_json_dep_map(nested, deps)?,
             _ => {}
         }
     }
+    Ok(())
 }
 
-fn walk_lock_v1_deps(items: &[(String, usize, LineJsonVal, usize)], deps: &mut Vec<DepEntry>) {
+fn walk_lock_v1_deps(items: &[(String, usize, LineJsonVal, usize)], deps: &mut Vec<DepEntry>) -> io::Result<()> {
     for (k, _, v, _) in items {
         if let LineJsonVal::Obj(sub) = v {
             for (sk, sline, sv, _) in sub {
                 if sk == "version" {
                     if let LineJsonVal::Str(s) = sv {
-                        add_npm_dep(k, s, *sline, deps);
+                        add_npm_dep(k, s, *sline, deps)?;
                     }
                 } else if sk == "dependencies" {
                     if let LineJsonVal::Obj(nested) = sv {
-                        walk_lock_v1_deps(nested, deps);
+                        walk_lock_v1_deps(nested, deps)?;
                     }
                 }
             }
         }
     }
+    Ok(())
 }
 
 fn is_json_dep_key(kl: &str) -> bool {
@@ -1371,15 +1649,22 @@ fn is_json_dep_key(kl: &str) -> bool {
     )
 }
 
-fn extract_json_deps(fname_low: &str, text: &str) -> Vec<DepEntry> {
+fn extract_json_deps(fname_low: &str, text: &str) -> io::Result<Vec<DepEntry>> {
     let mut deps = Vec::new();
-    let (root, _) = match LineJsonParser::new(text).parse_root() {
-        Ok(r) => r,
-        Err(()) => return deps,
-    };
+    let (root, _) = LineJsonParser::new(text).parse_root().map_err(|()| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Malformed or overly complex JSON manifest: {}", sanitize_log_field(fname_low)),
+        )
+    })?;
     let root_items = match root {
         LineJsonVal::Obj(items) => items,
-        _ => return deps,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("JSON manifest root must be an object: {}", sanitize_log_field(fname_low)),
+            ));
+        }
     };
     for (k, _, v, _) in &root_items {
         let kl = k.to_ascii_lowercase();
@@ -1391,7 +1676,7 @@ fn extract_json_deps(fname_low: &str, text: &str) -> Vec<DepEntry> {
                             for (rk, _, rv, _) in pitems {
                                 if is_json_dep_key(&rk.to_ascii_lowercase()) {
                                     if let LineJsonVal::Obj(dm) = rv {
-                                        walk_json_dep_map(dm, &mut deps);
+                                        walk_json_dep_map(dm, &mut deps)?;
                                     }
                                 }
                             }
@@ -1400,7 +1685,7 @@ fn extract_json_deps(fname_low: &str, text: &str) -> Vec<DepEntry> {
                             for (rk, rline, rv, _) in pitems {
                                 if rk == "version" {
                                     if let LineJsonVal::Str(s) = rv {
-                                        add_npm_dep(pkg_name, s, *rline, &mut deps);
+                                        add_npm_dep(pkg_name, s, *rline, &mut deps)?;
                                     }
                                 }
                             }
@@ -1410,7 +1695,7 @@ fn extract_json_deps(fname_low: &str, text: &str) -> Vec<DepEntry> {
             }
         } else if fname_low == "package-lock.json" && kl == "dependencies" {
             if let LineJsonVal::Obj(dm) = v {
-                walk_lock_v1_deps(dm, &mut deps);
+                walk_lock_v1_deps(dm, &mut deps)?;
             }
         } else if fname_low == "pipfile.lock" && matches!(kl.as_str(), "default" | "develop") {
             if let LineJsonVal::Obj(pkgs) = v {
@@ -1419,7 +1704,7 @@ fn extract_json_deps(fname_low: &str, text: &str) -> Vec<DepEntry> {
                         for (rk, rline, rv, _) in pitems {
                             if rk == "version" {
                                 if let LineJsonVal::Str(s) = rv {
-                                    add_npm_dep(pk, s, *rline, &mut deps);
+                                    add_npm_dep(pk, s, *rline, &mut deps)?;
                                 }
                             }
                         }
@@ -1448,18 +1733,24 @@ fn extract_json_deps(fname_low: &str, text: &str) -> Vec<DepEntry> {
                             }
                         }
                         if !nm.is_empty() && !vr.is_empty() {
-                            add_npm_dep(nm, vr, vline, &mut deps);
+                            add_npm_dep(nm, vr, vline, &mut deps)?;
                         }
                     }
                 }
             }
         } else if is_json_dep_key(&kl) {
             if let LineJsonVal::Obj(dm) = v {
-                walk_json_dep_map(dm, &mut deps);
+                walk_json_dep_map(dm, &mut deps)?;
             }
         }
     }
-    deps
+    if deps.len() > MAX_MANIFEST_DEPS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"),
+        ));
+    }
+    Ok(deps)
 }
 
 fn match_toml_dep_subsection(section: &str) -> Option<&str> {
@@ -1482,78 +1773,143 @@ fn match_toml_dep_subsection(section: &str) -> Option<&str> {
     }
 }
 
-fn extract_toml_deps(fname_low: &str, text: &str) -> Vec<DepEntry> {
+fn unquoted_delim_delta(s: &str, open_ch: u8, close_ch: u8) -> isize {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    let mut in_sq = false;
+    let mut in_dq = false;
+    let mut esc = false;
+    let mut delta = 0isize;
+    while i < b.len() {
+        let c = b[i];
+        if in_sq {
+            if c == b'\'' {
+                in_sq = false;
+            }
+        } else if in_dq {
+            if esc {
+                esc = false;
+            } else if c == b'\\' {
+                esc = true;
+            } else if c == b'"' {
+                in_dq = false;
+            }
+        } else if c == b'\'' {
+            in_sq = true;
+        } else if c == b'"' {
+            in_dq = true;
+        } else if c == open_ch {
+            delta += 1;
+        } else if c == close_ch {
+            delta -= 1;
+        }
+        i += 1;
+    }
+    delta
+}
+
+fn strip_xml_comments_line(raw: &str, in_cmt: &mut bool) -> String {
+    let mut s = raw;
+    if *in_cmt {
+        if let Some(end_c) = s.find("-->") {
+            s = &s[end_c + 3..];
+            *in_cmt = false;
+        } else {
+            return String::new();
+        }
+    }
+    let mut cleaned = String::with_capacity(s.len());
+    let mut rem = s;
+    while let Some(st_c) = rem.find("<!--") {
+        cleaned.push_str(&rem[..st_c]);
+        let after = &rem[st_c + 4..];
+        if let Some(end_c) = after.find("-->") {
+            rem = &after[end_c + 3..];
+        } else {
+            *in_cmt = true;
+            rem = "";
+            break;
+        }
+    }
+    cleaned.push_str(rem);
+    cleaned
+}
+
+fn extract_toml_deps(fname_low: &str, text: &str) -> io::Result<Vec<DepEntry>> {
     let mut deps = Vec::new();
     let mut section = String::new();
     let mut lock_pkg = String::new();
     let mut in_pep621_list = false;
+    let mut pep_depth = 0isize;
     let mut in_inline_key = String::new();
     let mut in_inline_pkg = String::new();
     let mut in_inline_line = 1usize;
     let mut in_inline_buf = String::new();
+    let mut inline_depth = 0isize;
 
     let flush_inline = |key: &mut String,
                         pkg: &mut String,
                         buf: &mut String,
                         line: usize,
-                        out: &mut Vec<DepEntry>| {
+                        out: &mut Vec<DepEntry>| -> io::Result<()> {
         if key.is_empty() {
-            return;
+            return Ok(());
         }
         if let Some(ver_raw) = extract_inline_toml_field(buf, "version") {
             let pkg_name = extract_inline_toml_field(buf, "package")
                 .unwrap_or_else(|| pkg.clone());
             let (op, ver) = split_version_op(&ver_raw);
             if !ver.is_empty() && !matches!(op, "!=" | ">" | "<" | ">=") {
-                out.push(DepEntry {
+                push_dep(out, DepEntry {
                     pkg: normalize_pkg(&pkg_name),
                     version: ver.to_ascii_lowercase(),
                     op: op.to_string(),
                     line,
-                });
+                })?;
             }
         }
         key.clear();
         pkg.clear();
         buf.clear();
+        Ok(())
     };
 
-    for (i, raw_line) in split_universal_lines(text).iter().enumerate() {
+    for (i, raw_line) in split_universal_lines_bounded(text, MAX_FILE_LINES)?.iter().enumerate() {
         let idx = i + 1;
         let code = strip_hash_comment_outside_quotes(raw_line).trim();
         if code.is_empty() {
             continue;
         }
         if !in_inline_key.is_empty() {
-            if in_inline_buf.len() + 1 + code.len() > MAX_MANIFEST_SPEC_BYTES {
-                flush_inline(
-                    &mut in_inline_key,
-                    &mut in_inline_pkg,
-                    &mut in_inline_buf,
-                    in_inline_line,
-                    &mut deps,
-                );
-                continue;
+            if in_inline_buf.len() + 1 + code.len() > MAX_XML_BUF_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("TOML inline table exceeds {MAX_XML_BUF_BYTES} bytes in {}", sanitize_log_field(fname_low)),
+                ));
             }
             in_inline_buf.push(' ');
             in_inline_buf.push_str(code);
-            if code.contains('}') {
+            inline_depth += unquoted_delim_delta(code, b'{', b'}');
+            if inline_depth <= 0 {
                 flush_inline(
                     &mut in_inline_key,
                     &mut in_inline_pkg,
                     &mut in_inline_buf,
                     in_inline_line,
                     &mut deps,
-                );
+                )?;
+                inline_depth = 0;
             }
             continue;
         }
         if in_pep621_list {
             for item in extract_quoted_strings(code) {
-                parse_pep508_spec(&item, idx, &mut deps);
+                parse_pep508_spec(&item, idx, &mut deps)?;
             }
-            if code.contains(']') {
+            pep_depth += unquoted_delim_delta(code, b'[', b']');
+            if pep_depth <= 0 {
                 in_pep621_list = false;
+                pep_depth = 0;
             }
             continue;
         }
@@ -1574,12 +1930,12 @@ fn extract_toml_deps(fname_low: &str, text: &str) -> Vec<DepEntry> {
             }
             if let Some(vm) = extract_key_quoted_eq(code, "version") {
                 if !lock_pkg.is_empty() {
-                    deps.push(DepEntry {
+                    push_dep(&mut deps, DepEntry {
                         pkg: normalize_pkg(&lock_pkg),
                         version: vm.trim_start_matches(['v', 'V']).to_ascii_lowercase(),
                         op: "==".to_string(),
                         line: idx,
-                    });
+                    })?;
                 }
             }
             continue;
@@ -1588,12 +1944,12 @@ fn extract_toml_deps(fname_low: &str, text: &str) -> Vec<DepEntry> {
             if let Some(vm) = extract_key_quoted_eq(code, "version") {
                 let (op, ver) = split_version_op(&vm);
                 if !ver.is_empty() && !matches!(op, "!=" | ">" | "<" | ">=") {
-                    deps.push(DepEntry {
+                    push_dep(&mut deps, DepEntry {
                         pkg: normalize_pkg(sec_pkg),
                         version: ver.to_ascii_lowercase(),
                         op: op.to_string(),
                         line: idx,
-                    });
+                    })?;
                 }
             }
             continue;
@@ -1606,10 +1962,12 @@ fn extract_toml_deps(fname_low: &str, text: &str) -> Vec<DepEntry> {
                 if rhs.contains('[') {
                     if section != "project" || lhs.trim().eq_ignore_ascii_case("dependencies") {
                         for item in extract_quoted_strings(rhs) {
-                            parse_pep508_spec(&item, idx, &mut deps);
+                            parse_pep508_spec(&item, idx, &mut deps)?;
                         }
-                        if !rhs.contains(']') {
+                        let dlt = unquoted_delim_delta(rhs, b'[', b']');
+                        if dlt > 0 {
                             in_pep621_list = true;
+                            pep_depth = dlt;
                         }
                     }
                     continue;
@@ -1638,30 +1996,44 @@ fn extract_toml_deps(fname_low: &str, text: &str) -> Vec<DepEntry> {
                     in_inline_pkg = pkg.to_string();
                     in_inline_line = idx;
                     in_inline_buf = rhs_s.to_string();
-                    if rhs_s.contains('}') {
+                    inline_depth = unquoted_delim_delta(rhs_s, b'{', b'}');
+                    if inline_depth <= 0 {
                         flush_inline(
                             &mut in_inline_key,
                             &mut in_inline_pkg,
                             &mut in_inline_buf,
                             in_inline_line,
                             &mut deps,
-                        );
+                        )?;
+                        inline_depth = 0;
                     }
                 } else if let Some(val) = extract_first_quoted_value(rhs_s) {
                     let (op, ver) = split_version_op(&val);
                     if !ver.is_empty() && !matches!(op, "!=" | ">" | "<" | ">=") {
-                        deps.push(DepEntry {
+                        push_dep(&mut deps, DepEntry {
                             pkg: normalize_pkg(pkg),
                             version: ver.to_ascii_lowercase(),
                             op: op.to_string(),
                             line: idx,
-                        });
+                        })?;
                     }
                 }
             }
         }
     }
-    deps
+    if in_pep621_list || !in_inline_key.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Unclosed TOML delimiter at EOF in {}", sanitize_log_field(fname_low)),
+        ));
+    }
+    if deps.len() > MAX_MANIFEST_DEPS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"),
+        ));
+    }
+    Ok(deps)
 }
 
 fn match_gem_line(code: &str) -> Option<(String, String)> {
@@ -1823,7 +2195,7 @@ fn extract_gradle_map_field(code: &str, field_low: &str) -> Option<String> {
     None
 }
 
-fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> Vec<DepEntry> {
+fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> io::Result<Vec<DepEntry>> {
     if ext_low == "json"
         || matches!(
             fname_low,
@@ -1841,7 +2213,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
         return extract_toml_deps(fname_low, text);
     }
     let mut deps = Vec::new();
-    let lines = split_universal_lines(text);
+    let lines = split_universal_lines_bounded(text, MAX_FILE_LINES)?;
     if (fname_low.starts_with("requirements") && fname_low.ends_with(".txt"))
         || fname_low == "setup.cfg"
     {
@@ -1853,7 +2225,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
             let stripped = strip_hash_comment_outside_quotes(raw).trim();
             if stripped.is_empty() {
                 if !buf.is_empty() {
-                    parse_pep508_spec(&buf, buf_line, &mut deps);
+                    parse_pep508_spec(&buf, buf_line, &mut deps)?;
                     buf.clear();
                     open_parens = 0;
                 }
@@ -1863,12 +2235,10 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                 buf_line = idx;
             }
             if buf.len() + stripped.len() + 1 > MAX_MANIFEST_SPEC_BYTES {
-                if !buf.is_empty() {
-                    parse_pep508_spec(&buf, buf_line, &mut deps);
-                }
-                buf.clear();
-                open_parens = 0;
-                continue;
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Manifest dependency spec exceeds {MAX_MANIFEST_SPEC_BYTES} bytes in {}", sanitize_log_field(fname_low)),
+                ));
             }
             if let Some(without_bs) = stripped.strip_suffix('\\') {
                 for b in without_bs.bytes() {
@@ -1894,14 +2264,14 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                 buf.push(' ');
                 continue;
             }
-            parse_pep508_spec(&buf, buf_line, &mut deps);
+            parse_pep508_spec(&buf, buf_line, &mut deps)?;
             buf.clear();
             open_parens = 0;
         }
         if !buf.is_empty() {
-            parse_pep508_spec(&buf, buf_line, &mut deps);
+            parse_pep508_spec(&buf, buf_line, &mut deps)?;
         }
-        return deps;
+        return if deps.len() > MAX_MANIFEST_DEPS { Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"))) } else { Ok(deps) };
     }
     if fname_low == "setup.py" {
         for (i, raw) in lines.iter().enumerate() {
@@ -1913,11 +2283,11 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                     continue;
                 }
                 if qs.contains("==") || qs.contains("~=") || qs.contains("<=") {
-                    parse_pep508_spec(qs, i + 1, &mut deps);
+                    parse_pep508_spec(qs, i + 1, &mut deps)?;
                 }
             }
         }
-        return deps;
+        return if deps.len() > MAX_MANIFEST_DEPS { Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"))) } else { Ok(deps) };
     }
     if fname_low == "pom.xml" {
         let mut in_dep = false;
@@ -1967,12 +2337,12 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                 }
                 if sl.contains("</dependency>") {
                     if !artifact.is_empty() && !version.is_empty() && !version.starts_with('$') {
-                        deps.push(DepEntry {
+                        push_dep(&mut deps, DepEntry {
                             pkg: normalize_pkg(&artifact),
                             version: version.trim_start_matches(['v', 'V']).to_ascii_lowercase(),
                             op: "==".to_string(),
                             line: vline,
-                        });
+                        })?;
                     }
                     in_dep = false;
                     artifact.clear();
@@ -1980,7 +2350,13 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                 }
             }
         }
-        return deps;
+        if in_cmt {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Unclosed XML comment at EOF in {}", sanitize_log_field(fname_low)),
+            ));
+        }
+        return Ok(deps);
     }
     if matches!(fname_low, "build.gradle" | "build.gradle.kts") {
         for (i, raw) in lines.iter().enumerate() {
@@ -2004,12 +2380,12 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                         .trim_start_matches(['v', 'V'])
                         .trim();
                     if ver.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-                        deps.push(DepEntry {
+                        push_dep(&mut deps, DepEntry {
                             pkg: normalize_pkg(parts[1]),
                             version: ver.to_ascii_lowercase(),
                             op: "==".to_string(),
                             line: idx,
-                        });
+                        })?;
                     }
                 }
             }
@@ -2019,35 +2395,40 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
             ) {
                 let ver = vr.trim_start_matches(['v', 'V']).trim();
                 if ver.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-                    deps.push(DepEntry {
+                    push_dep(&mut deps, DepEntry {
                         pkg: normalize_pkg(&nm),
                         version: ver.to_ascii_lowercase(),
                         op: "==".to_string(),
                         line: idx,
-                    });
+                    })?;
                 }
             }
         }
-        return deps;
+        return if deps.len() > MAX_MANIFEST_DEPS { Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"))) } else { Ok(deps) };
     }
     if ext_low == "csproj" || matches!(fname_low, "directory.packages.props" | "packages.config") {
         let mut tag_buf = String::new();
         let mut tag_line = 1usize;
         let mut cur_pkg = String::new();
+        let mut in_cmt = false;
         for (i, raw) in lines.iter().enumerate() {
             let idx = i + 1;
-            let s = raw.trim();
+            let cleaned_cs = strip_xml_comments_line(raw, &mut in_cmt);
+            let s = cleaned_cs.trim();
+            if s.is_empty() {
+                continue;
+            }
             let sl = s.to_ascii_lowercase();
             if !cur_pkg.is_empty() {
                 if let Some(vr) = extract_xml_element_text(s, "version") {
                     let ver = vr.trim_start_matches(['v', 'V']).trim();
                     if !ver.is_empty() && !ver.starts_with('$') {
-                        deps.push(DepEntry {
+                        push_dep(&mut deps, DepEntry {
                             pkg: normalize_pkg(&cur_pkg),
                             version: ver.to_ascii_lowercase(),
                             op: "==".to_string(),
                             line: idx,
-                        });
+                        })?;
                     }
                     cur_pkg.clear();
                 }
@@ -2056,8 +2437,11 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                 }
             }
             if !tag_buf.is_empty() {
-                if tag_buf.len() + 1 + s.len() > 4096 {
-                    tag_buf.clear();
+                if tag_buf.len() + 1 + s.len() > MAX_XML_BUF_BYTES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("XML tag exceeds {MAX_XML_BUF_BYTES} bytes in {}", sanitize_log_field(fname_low)),
+                    ));
                 } else {
                     tag_buf.push(' ');
                     tag_buf.push_str(s);
@@ -2068,12 +2452,12 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                         if let (Some(im), Some(vm)) = (&inc, &ver_attr) {
                             let ver = vm.trim_start_matches(['v', 'V']).trim();
                             if !ver.is_empty() && !ver.starts_with('$') {
-                                deps.push(DepEntry {
+                                push_dep(&mut deps, DepEntry {
                                     pkg: normalize_pkg(im),
                                     version: ver.to_ascii_lowercase(),
                                     op: "==".to_string(),
                                     line: tag_line,
-                                });
+                                })?;
                             }
                         } else if let Some(im) = inc {
                             if !tag_buf.contains("/>") {
@@ -2096,12 +2480,12 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                         if let (Some(im), Some(vm)) = (&inc, &ver_attr) {
                             let ver = vm.trim_start_matches(['v', 'V']).trim();
                             if !ver.is_empty() && !ver.starts_with('$') {
-                                deps.push(DepEntry {
+                                push_dep(&mut deps, DepEntry {
                                     pkg: normalize_pkg(im),
                                     version: ver.to_ascii_lowercase(),
                                     op: "==".to_string(),
                                     line: idx,
-                                });
+                                })?;
                             }
                         } else if let Some(im) = inc {
                             if !tag_txt.contains("/>") {
@@ -2116,7 +2500,13 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                 }
             }
         }
-        return deps;
+        if in_cmt || !tag_buf.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Unclosed XML comment or tag at EOF in {}", sanitize_log_field(fname_low)),
+            ));
+        }
+        return Ok(deps);
     }
     if fname_low == "go.mod" {
         let mut in_req = false;
@@ -2141,12 +2531,12 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                             .next()
                             .unwrap_or("")
                             .to_ascii_lowercase();
-                        deps.push(DepEntry {
+                        push_dep(&mut deps, DepEntry {
                             pkg: p.to_ascii_lowercase(),
                             version: ver,
                             op: "==".to_string(),
                             line: idx,
-                        });
+                        })?;
                     }
                 }
             } else if in_req && !code.is_empty() {
@@ -2158,16 +2548,16 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                         .next()
                         .unwrap_or("")
                         .to_ascii_lowercase();
-                    deps.push(DepEntry {
+                    push_dep(&mut deps, DepEntry {
                         pkg: p.to_ascii_lowercase(),
                         version: ver,
                         op: "==".to_string(),
                         line: idx,
-                    });
+                    })?;
                 }
             }
         }
-        return deps;
+        return if deps.len() > MAX_MANIFEST_DEPS { Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"))) } else { Ok(deps) };
     }
     if fname_low == "go.sum" {
         for (i, raw) in lines.iter().enumerate() {
@@ -2182,15 +2572,15 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                     .unwrap_or("")
                     .trim_start_matches(['v', 'V'])
                     .to_ascii_lowercase();
-                deps.push(DepEntry {
+                push_dep(&mut deps, DepEntry {
                     pkg: p.to_ascii_lowercase(),
                     version: ver,
                     op: "==".to_string(),
                     line: i + 1,
-                });
+                })?;
             }
         }
-        return deps;
+        return if deps.len() > MAX_MANIFEST_DEPS { Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"))) } else { Ok(deps) };
     }
     if fname_low == "gemfile" {
         for (i, raw) in lines.iter().enumerate() {
@@ -2198,29 +2588,29 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
             if let Some((p, v)) = match_gem_line(code) {
                 let (op, ver) = split_version_op(&v);
                 if !ver.is_empty() && !matches!(op, "!=" | ">" | "<" | ">=") {
-                    deps.push(DepEntry {
+                    push_dep(&mut deps, DepEntry {
                         pkg: normalize_pkg(&p),
                         version: ver.to_ascii_lowercase(),
                         op: op.to_string(),
                         line: i + 1,
-                    });
+                    })?;
                 }
             }
         }
-        return deps;
+        return if deps.len() > MAX_MANIFEST_DEPS { Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"))) } else { Ok(deps) };
     }
     if fname_low == "gemfile.lock" {
         for (i, raw) in lines.iter().enumerate() {
             if let Some((p, v)) = match_gemlock_line(raw) {
-                deps.push(DepEntry {
+                push_dep(&mut deps, DepEntry {
                     pkg: normalize_pkg(&p),
                     version: v.trim_start_matches(['v', 'V']).to_ascii_lowercase(),
                     op: "==".to_string(),
                     line: i + 1,
-                });
+                })?;
             }
         }
-        return deps;
+        return if deps.len() > MAX_MANIFEST_DEPS { Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"))) } else { Ok(deps) };
     }
     if fname_low == "yarn.lock" {
         let mut cur_pkg = String::new();
@@ -2246,17 +2636,17 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                 }
             } else if !cur_pkg.is_empty() && s.starts_with("version") {
                 if let Some(ver) = match_lock_version_line(s) {
-                    deps.push(DepEntry {
+                    push_dep(&mut deps, DepEntry {
                         pkg: normalize_pkg(&cur_pkg),
                         version: ver,
                         op: "==".to_string(),
                         line: i + 1,
-                    });
+                    })?;
                     cur_pkg.clear();
                 }
             }
         }
-        return deps;
+        return if deps.len() > MAX_MANIFEST_DEPS { Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"))) } else { Ok(deps) };
     }
     if fname_low == "pnpm-lock.yaml" {
         let mut in_pkg_sec = false;
@@ -2274,7 +2664,7 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                 continue;
             }
             let lead = raw.bytes().take_while(|b| *b == b' ').count();
-            if lead != 2 {
+            if lead != 2 && lead != 4 {
                 continue;
             }
             let mut key = s
@@ -2283,6 +2673,9 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
                 .trim_matches(['\'', '"']);
             if key.is_empty() {
                 continue;
+            }
+            if let Some(ws_rest) = key.strip_prefix("workspace:") {
+                key = ws_rest.trim();
             }
             key = key.split('(').next().unwrap_or(key);
             if let Some(stripped) = key.strip_prefix('/') {
@@ -2305,17 +2698,20 @@ fn extract_manifest_dependencies(fname_low: &str, ext_low: &str, text: &str) -> 
             };
             let ver = raw_ver.trim().trim_start_matches(['v', 'V']);
             if !pkg.is_empty() && ver.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-                deps.push(DepEntry {
+                push_dep(&mut deps, DepEntry {
                     pkg: normalize_pkg(pkg),
                     version: ver.to_ascii_lowercase(),
                     op: "==".to_string(),
                     line: i + 1,
-                });
+                })?;
             }
         }
-        return deps;
+        return if deps.len() > MAX_MANIFEST_DEPS { Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})"))) } else { Ok(deps) };
     }
-    deps
+    if deps.len() > MAX_MANIFEST_DEPS {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Manifest dependency count exceeds limit ({MAX_MANIFEST_DEPS})")));
+    }
+    Ok(deps)
 }
 
 fn has_secret_prefix_match(line: &str, needle: &str, min_tail: usize) -> bool {
@@ -2355,8 +2751,7 @@ fn has_secret_prefix_match(line: &str, needle: &str, min_tail: usize) -> bool {
                 return true;
             }
         }
-        let step = needle.chars().next().map_or(1, char::len_utf8);
-        start = idx + step;
+        start = idx + needle.chars().next().map_or(1, char::len_utf8);
         if start + n_len > bytes.len() {
             break;
         }
@@ -2371,16 +2766,24 @@ fn run_compiled_rules_on_file(
     is_workflow_target: bool,
     findings: &mut Vec<GuardFinding>,
     manifest_deps: Option<&[DepEntry]>,
-) {
-    if GENERATED_RULES.is_empty() {
-        return;
+    live_rules: &[LiveOverlayRule],
+) -> io::Result<()> {
+    if GENERATED_RULES.is_empty() && live_rules.is_empty() {
+        return Ok(());
     }
-    let active_rules: Vec<&CompiledRule> = GENERATED_RULES
+    let live_refs: Vec<&LiveOverlayRule> = live_rules
+        .iter()
+        .filter(|lr| rule_matches_file_scope(path, is_workflow_target, lr.scope.as_str()))
+        .collect();
+    type ActiveRuleRow<'a> = (&'a str, &'a str, &'a str, &'a str, usize, &'a str, &'a str, &'a str, i64);
+    let active_owned: Vec<ActiveRuleRow<'_>> = GENERATED_RULES
         .iter()
         .filter(|r| rule_matches_file_scope(path, is_workflow_target, r.scope))
+        .map(|r| (r.id, r.scope, r.match_kind, r.needle, r.min_tail, r.level, r.message, r.remediation, r.monthly_savings_usd))
+        .chain(live_refs.iter().map(|lr| (lr.id.as_str(), lr.scope.as_str(), lr.match_kind.as_str(), lr.needle.as_str(), lr.min_tail, lr.level.as_str(), lr.message.as_str(), lr.remediation.as_str(), lr.monthly_savings_usd)))
         .collect();
-    if active_rules.is_empty() {
-        return;
+    if active_owned.is_empty() {
+        return Ok(());
     }
     let fname_cow = path
         .file_name()
@@ -2396,49 +2799,57 @@ fn run_compiled_rules_on_file(
     let deps: &[DepEntry] = if let Some(d) = manifest_deps {
         d
     } else if is_manifest_file {
-        owned_deps = extract_manifest_dependencies(&fname.to_ascii_lowercase(), &ext_low, text);
+        owned_deps = extract_manifest_dependencies(&fname.to_ascii_lowercase(), &ext_low, text)?;
         &owned_deps
     } else {
         &[]
     };
 
-    let mut line_rules = Vec::new();
-    for &rule in &active_rules {
-        if is_manifest_file && rule.scope == "manifest" && rule.match_kind != "secret_prefix" {
-            if let Some(parsed_n) = parse_manifest_rule_needle(rule.id, rule.needle) {
+    let mut live_line_rules: Vec<ActiveRuleRow<'_>> = Vec::new();
+    for &entry in &active_owned {
+        let (r_id, r_scope, r_mkind, r_needle, _r_min_tail, r_level, r_msg, r_rem, r_save) = entry;
+        if is_manifest_file && r_scope == "manifest" && r_mkind != "secret_prefix" {
+            if let Some(parsed_n) = parse_manifest_rule_needle(r_id, r_needle) {
                 let mut hit_any = false;
                 for dep in deps {
                     if dep_matches_pin(dep, &parsed_n) {
-                        findings.push(GuardFinding {
-                            rule_id: rule.id.to_string(),
-                            level: rule.level.to_string(),
+                        push_finding(findings, GuardFinding {
+                            rule_id: r_id.to_string(),
+                            level: r_level.to_string(),
                             file_path: rel.to_string(),
                             line: dep.line,
-                            message: rule.message.to_string(),
-                            remediation: rule.remediation.to_string(),
-                            estimated_monthly_savings_usd: if rule.monthly_savings_usd > 0 {
-                                Some(rule.monthly_savings_usd)
-                            } else {
-                                None
-                            },
-                        });
+                            message: r_msg.to_string(),
+                            remediation: r_rem.to_string(),
+                            estimated_monthly_savings_usd: if r_save > 0 { Some(r_save) } else { None },
+                        })?;
                         hit_any = true;
                     }
                 }
                 if !hit_any && parsed_n.is_colon_fb {
-                    line_rules.push(rule);
+                    live_line_rules.push(entry);
                 }
                 continue;
             }
         }
-        line_rules.push(rule);
+        live_line_rules.push(entry);
     }
-
-    if line_rules.is_empty() {
-        return;
+    if live_line_rules.is_empty() {
+        return Ok(());
+    }
+    let bounded_lines = split_universal_lines_bounded(text, MAX_FILE_LINES)?;
+    let lower_text = text.to_ascii_lowercase();
+    live_line_rules.retain(|entry| {
+        if entry.2 == "secret_prefix" {
+            text.contains(entry.3)
+        } else {
+            lower_text.contains(&entry.3.to_ascii_lowercase())
+        }
+    });
+    if live_line_rules.is_empty() {
+        return Ok(());
     }
     let mut block_indent: Option<usize> = None;
-    for (idx, raw_line) in split_universal_lines(text).iter().enumerate() {
+    for (idx, raw_line) in bounded_lines.iter().enumerate() {
         let (code_line, is_comment_only) = if is_workflow_target {
             let (c, next_b) = strip_workflow_yaml_comment(raw_line, block_indent);
             block_indent = next_b;
@@ -2449,31 +2860,31 @@ fn run_compiled_rules_on_file(
                 line_is_non_code_comment(raw_line.trim_start(), fname, &ext_low),
             )
         };
-        let lower_line = code_line.to_ascii_lowercase();
-        let lineno = idx + 1;
-        for &rule in &line_rules {
-            let matched = if rule.match_kind == "secret_prefix" {
-                has_secret_prefix_match(raw_line, rule.needle, rule.min_tail)
+        let line_low = code_line.to_ascii_lowercase();
+        let line_num = idx + 1;
+        for entry in &live_line_rules {
+            let (r_id, _r_scope, r_mkind, r_needle, r_min_tail, r_level, r_msg, r_rem, r_save) = *entry;
+            let matched = if r_mkind == "secret_prefix" {
+                has_secret_prefix_match(raw_line, r_needle, r_min_tail)
+            } else if r_mkind == "contains_ci_no_hash" {
+                !is_comment_only && line_low.contains(&r_needle.to_ascii_lowercase()) && !code_line.contains('#')
             } else {
-                !is_comment_only && lower_line.contains(rule.needle)
+                !is_comment_only && line_low.contains(&r_needle.to_ascii_lowercase())
             };
             if matched {
-                findings.push(GuardFinding {
-                    rule_id: rule.id.to_string(),
-                    level: rule.level.to_string(),
+                push_finding(findings, GuardFinding {
+                    rule_id: r_id.to_string(),
+                    level: r_level.to_string(),
                     file_path: rel.to_string(),
-                    line: lineno,
-                    message: rule.message.to_string(),
-                    remediation: rule.remediation.to_string(),
-                    estimated_monthly_savings_usd: if rule.monthly_savings_usd > 0 {
-                        Some(rule.monthly_savings_usd)
-                    } else {
-                        None
-                    },
-                });
+                    line: line_num,
+                    message: r_msg.to_string(),
+                    remediation: r_rem.to_string(),
+                    estimated_monthly_savings_usd: if r_save > 0 { Some(r_save) } else { None },
+                })?;
             }
         }
     }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2533,6 +2944,7 @@ pub fn strip_jsonc_comments(input: &str) -> String {
         } else if ch == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
             i += 2;
             let mut closed = false;
+            let mut saw_nl = false;
             while i < n {
                 if i + 1 < n && bytes[i] == b'*' && bytes[i + 1] == b'/' {
                     i += 2;
@@ -2541,11 +2953,14 @@ pub fn strip_jsonc_comments(input: &str) -> String {
                 }
                 if bytes[i] == b'\n' {
                     no_comments.push(b'\n');
+                    saw_nl = true;
                 }
                 i += 1;
             }
             if !closed {
                 no_comments.extend_from_slice(b"/*");
+            } else if !saw_nl {
+                no_comments.push(b' ');
             }
         } else {
             no_comments.push(ch);
@@ -2600,6 +3015,7 @@ struct JsonParser<'a> {
     pos: usize,
     line: usize,
     depth: usize,
+    nodes: usize,
 }
 
 impl<'a> JsonParser<'a> {
@@ -2609,6 +3025,7 @@ impl<'a> JsonParser<'a> {
             pos: 0,
             line: 1,
             depth: 0,
+            nodes: 0,
         }
     }
 
@@ -2652,6 +3069,13 @@ impl<'a> JsonParser<'a> {
             return Err(JsonErr {
                 line: self.line,
                 msg: "Unexpected end of JSON input".to_string(),
+            });
+        }
+        self.nodes += 1;
+        if self.nodes > MAX_JSON_NODES {
+            return Err(JsonErr {
+                line: self.line,
+                msg: format!("JSON node count exceeds limit ({MAX_JSON_NODES})"),
             });
         }
         match self.bytes[self.pos] {
@@ -2985,17 +3409,18 @@ fn check_wrangler_file(
     rel: &str,
     raw_bytes: &[u8],
     findings: &mut Vec<GuardFinding>,
-) {
+) -> io::Result<()> {
     let fname_cow = path
         .file_name()
         .map(|s| s.to_string_lossy())
         .unwrap_or_default();
     let fname = fname_cow.as_ref();
+    let fname_safe = sanitize_log_field(fname);
     let fname_low = fname.to_ascii_lowercase();
     let lossy_raw = decode_scannable_bytes(raw_bytes);
-    for (s_idx, s_line) in split_universal_lines(&lossy_raw).iter().enumerate() {
+    for (s_idx, s_line) in split_universal_lines_bounded(&lossy_raw, MAX_FILE_LINES)?.iter().enumerate() {
         if has_live_secret_pattern(s_line) {
-            findings.push(GuardFinding {
+            push_finding(findings, GuardFinding {
                 rule_id: "SC-SEC-001".to_string(),
                 level: "error".to_string(),
                 file_path: rel.to_string(),
@@ -3003,11 +3428,11 @@ fn check_wrangler_file(
                 message: "Hardcoded credential pattern detected in wrangler config.".to_string(),
                 remediation: "Move secrets to encrypted Worker secret bindings and rotate immediately.".to_string(),
                 estimated_monthly_savings_usd: None,
-            });
+            })?;
         }
     }
     if fname_low == "wrangler.toml" {
-        findings.push(GuardFinding {
+        push_finding(findings, GuardFinding {
             rule_id: "SC-CF-001".to_string(),
             level: "warning".to_string(),
             file_path: rel.to_string(),
@@ -3015,11 +3440,11 @@ fn check_wrangler_file(
             message: "Legacy wrangler.toml configuration detected; Worker schemas target wrangler.jsonc.".to_string(),
             remediation: "Migrate wrangler.toml to wrangler.jsonc with observability.traces.enabled=true and limits.cpu_ms.".to_string(),
             estimated_monthly_savings_usd: None,
-        });
-        return;
+        })?;
+        return Ok(());
     }
     if fname_low != "wrangler.jsonc" && fname_low != "wrangler.json" {
-        return;
+        return Ok(());
     }
     let no_bom = raw_bytes
         .strip_prefix(&[0xEF, 0xBB, 0xBF])
@@ -3027,16 +3452,16 @@ fn check_wrangler_file(
     let raw = match std::str::from_utf8(no_bom) {
         Ok(s) => s.to_string(),
         Err(_) => {
-            findings.push(GuardFinding {
+            push_finding(findings, GuardFinding {
                 rule_id: "SC-CF-002".to_string(),
                 level: "error".to_string(),
                 file_path: rel.to_string(),
                 line: 1,
-                message: format!("Invalid UTF-8 encoding in wrangler config {fname}."),
+                message: format!("Invalid UTF-8 encoding in wrangler config {fname_safe}."),
                 remediation: "Re-encode wrangler configuration as valid UTF-8 JSON/JSONC.".to_string(),
                 estimated_monthly_savings_usd: None,
-            });
-            return;
+            })?;
+            return Ok(());
         }
     };
     let clean = if fname_low.ends_with(".jsonc") {
@@ -3047,32 +3472,32 @@ fn check_wrangler_file(
     let parsed = match JsonParser::new(&clean).parse_root() {
         Ok(v) => v,
         Err(err) => {
-            findings.push(GuardFinding {
+            push_finding(findings, GuardFinding {
                 rule_id: "SC-CF-002".to_string(),
                 level: "error".to_string(),
                 file_path: rel.to_string(),
                 line: err.line.max(1),
-                message: format!("Invalid JSON/JSONC syntax in {fname}: {}", err.msg),
+                message: format!("Invalid JSON/JSONC syntax in {fname_safe}: {}", sanitize_log_field(&err.msg)),
                 remediation: "Fix malformed JSONC syntax and validate against Wrangler configuration schema.".to_string(),
                 estimated_monthly_savings_usd: None,
-            });
-            return;
+            })?;
+            return Ok(());
         }
     };
 
     let obj = match parsed {
         JsonVal::Obj(m) => m,
         _ => {
-            findings.push(GuardFinding {
+            push_finding(findings, GuardFinding {
                 rule_id: "SC-CF-002".to_string(),
                 level: "error".to_string(),
                 file_path: rel.to_string(),
                 line: 1,
-                message: format!("{fname} root must be a JSON object."),
+                message: format!("{fname_safe} root must be a JSON object."),
                 remediation: "Replace top-level config with a JSON object.".to_string(),
                 estimated_monthly_savings_usd: None,
-            });
-            return;
+            })?;
+            return Ok(());
         }
     };
 
@@ -3088,7 +3513,7 @@ fn check_wrangler_file(
         _ => false,
     };
     if !obs_ok {
-        findings.push(GuardFinding {
+        push_finding(findings, GuardFinding {
             rule_id: "SC-CF-002".to_string(),
             level: "warning".to_string(),
             file_path: rel.to_string(),
@@ -3096,7 +3521,7 @@ fn check_wrangler_file(
             message: "Workers observability.enabled and observability.traces.enabled must both be true.".to_string(),
             remediation: "Set observability.enabled=true and observability.traces.enabled=true in wrangler.jsonc.".to_string(),
             estimated_monthly_savings_usd: None,
-        });
+        })?;
     }
 
     let cpu_ok = match obj.get("limits") {
@@ -3110,7 +3535,7 @@ fn check_wrangler_file(
         _ => false,
     };
     if !cpu_ok {
-        findings.push(GuardFinding {
+        push_finding(findings, GuardFinding {
             rule_id: "SC-CF-002".to_string(),
             level: "warning".to_string(),
             file_path: rel.to_string(),
@@ -3118,8 +3543,9 @@ fn check_wrangler_file(
             message: "Missing or invalid limits.cpu_ms integer cap (1-30000) exposes Worker to runaway CPU billing loops.".to_string(),
             remediation: "Set limits.cpu_ms (for example 500) in wrangler.jsonc.".to_string(),
             estimated_monthly_savings_usd: None,
-        });
+        })?;
     }
+    Ok(())
 }
 
 fn contains_uses_key(code_low: &str) -> bool {
@@ -3358,7 +3784,7 @@ fn has_live_secret_pattern(line: &str) -> bool {
         .any(|w| &w[..PEM_A.len()] == PEM_A && &w[PEM_A.len()..] == PEM_B)
 }
 
-fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) {
+fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) -> io::Result<()> {
     let legacy_runners = ["ubuntu-18.04", "ubuntu-20.04", "macos-12"];
     let legacy_actions = [
         ["actions/checkout", "@v1"].concat(),
@@ -3395,12 +3821,12 @@ fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) 
     ];
 
     let mut block_indent: Option<usize> = None;
-    for (idx, line) in split_universal_lines(text).iter().enumerate() {
+    for (idx, line) in split_universal_lines_bounded(text, MAX_FILE_LINES)?.iter().enumerate() {
         let lineno = idx + 1;
         let (code_part, next_block) = strip_workflow_yaml_comment(line, block_indent);
         block_indent = next_block;
         if has_live_secret_pattern(line) {
-            findings.push(GuardFinding {
+            push_finding(findings, GuardFinding {
                 rule_id: "SC-SEC-001".to_string(),
                 level: "error".to_string(),
                 file_path: rel.to_string(),
@@ -3408,14 +3834,14 @@ fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) 
                 message: "Hardcoded credential pattern detected in workflow file.".to_string(),
                 remediation: "Move secrets into GitHub Repository Secrets and reference via ${{ secrets.* }}.".to_string(),
                 estimated_monthly_savings_usd: None,
-            });
+            })?;
         }
         if code_part.trim().is_empty() {
             continue;
         }
         let code_low = code_part.to_ascii_lowercase();
         if legacy_runners.iter().any(|r| code_low.contains(r)) {
-            findings.push(GuardFinding {
+            push_finding(findings, GuardFinding {
                 rule_id: "SC-CI-001".to_string(),
                 level: "error".to_string(),
                 file_path: rel.to_string(),
@@ -3423,11 +3849,11 @@ fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) 
                 message: "Retired GitHub runner image detected (ubuntu-18.04, ubuntu-20.04, or macos-12).".to_string(),
                 remediation: "Upgrade runs-on to ubuntu-24.04.".to_string(),
                 estimated_monthly_savings_usd: None,
-            });
+            })?;
         }
         if let Some(rt) = using_node_runtime(code_part) {
             if matches!(rt, "node12" | "node16") {
-                findings.push(GuardFinding {
+                push_finding(findings, GuardFinding {
                     rule_id: "SC-CI-001".to_string(),
                     level: "warning".to_string(),
                     file_path: rel.to_string(),
@@ -3435,9 +3861,9 @@ fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) 
                     message: "Deprecated legacy GitHub Action runtime detected (using: node12/node16).".to_string(),
                     remediation: "Upgrade action runtime to using: node24 or composite.".to_string(),
                     estimated_monthly_savings_usd: None,
-                });
+                })?;
             } else {
-                findings.push(GuardFinding {
+                push_finding(findings, GuardFinding {
                     rule_id: "SC-CI-002".to_string(),
                     level: "warning".to_string(),
                     file_path: rel.to_string(),
@@ -3445,11 +3871,11 @@ fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) 
                     message: "Deprecated Node-20 GitHub Action runtime detected (using: node20).".to_string(),
                     remediation: "Upgrade action runtime to using: node24 or composite ahead of runner sunset.".to_string(),
                     estimated_monthly_savings_usd: None,
-                });
+                })?;
             }
         }
         if legacy_actions.iter().any(|a| code_low.contains(a.as_str())) {
-            findings.push(GuardFinding {
+            push_finding(findings, GuardFinding {
                 rule_id: "SC-CI-001".to_string(),
                 level: "warning".to_string(),
                 file_path: rel.to_string(),
@@ -3457,11 +3883,11 @@ fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) 
                 message: "Deprecated legacy GitHub Action pin detected (Node 12/16 runtime sunset).".to_string(),
                 remediation: "Upgrade to v4+ action tags or pinned commit SHAs.".to_string(),
                 estimated_monthly_savings_usd: None,
-            });
+            })?;
         } else if contains_uses_key(&code_low)
             && node20_actions.iter().any(|a| code_low.contains(a.as_str()))
         {
-            findings.push(GuardFinding {
+            push_finding(findings, GuardFinding {
                 rule_id: "SC-CI-002".to_string(),
                 level: "warning".to_string(),
                 file_path: rel.to_string(),
@@ -3469,10 +3895,10 @@ fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) 
                 message: "Deprecated Node-20 GitHub Action pin detected ahead of runner sunset.".to_string(),
                 remediation: "Pin Node-24 compatible v7 action commit SHAs ahead of the Node-20 runner sunset.".to_string(),
                 estimated_monthly_savings_usd: None,
-            });
+            })?;
         }
         if has_workflow_eol_python(code_part) {
-            findings.push(GuardFinding {
+            push_finding(findings, GuardFinding {
                 rule_id: "SC-PY-001".to_string(),
                 level: "warning".to_string(),
                 file_path: rel.to_string(),
@@ -3480,10 +3906,10 @@ fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) 
                 message: "End-of-life Python version (<3.10) configured in GitHub workflow.".to_string(),
                 remediation: "Upgrade python-version to '3.14' or '3.13'.".to_string(),
                 estimated_monthly_savings_usd: None,
-            });
+            })?;
         }
         if contains_eol_node_ver(code_part) {
-            findings.push(GuardFinding {
+            push_finding(findings, GuardFinding {
                 rule_id: "SC-NODE-001".to_string(),
                 level: "warning".to_string(),
                 file_path: rel.to_string(),
@@ -3491,9 +3917,10 @@ fn check_workflow_file(rel: &str, text: &str, findings: &mut Vec<GuardFinding>) 
                 message: "End-of-life Node.js version configured in GitHub workflow.".to_string(),
                 remediation: "Upgrade node-version to '22' or '24'.".to_string(),
                 estimated_monthly_savings_usd: None,
-            });
+            })?;
         }
     }
+    Ok(())
 }
 
 fn check_manifest_or_code_file(
@@ -3502,7 +3929,7 @@ fn check_manifest_or_code_file(
     text: &str,
     findings: &mut Vec<GuardFinding>,
     manifest_deps: Option<&[DepEntry]>,
-) {
+) -> io::Result<()> {
     let fname_cow = path
         .file_name()
         .map(|s| s.to_string_lossy())
@@ -3539,10 +3966,10 @@ fn check_manifest_or_code_file(
     let is_code_target = is_code_ext(&ext_low);
 
     if !is_manifest && !is_config_sec_target && !is_code_target {
-        return;
+        return Ok(());
     }
 
-    let lines = split_universal_lines(text);
+    let lines = split_universal_lines_bounded(text, MAX_FILE_LINES)?;
 
     if is_manifest {
         if is_cve_manifest {
@@ -3560,7 +3987,7 @@ fn check_manifest_or_code_file(
             let deps: &[DepEntry] = if let Some(d) = manifest_deps {
                 d
             } else {
-                owned = extract_manifest_dependencies(&fname_low, &ext_low, text);
+                owned = extract_manifest_dependencies(&fname_low, &ext_low, text)?;
                 &owned
             };
             for dep in deps {
@@ -3573,7 +4000,7 @@ fn check_manifest_or_code_file(
                         is_colon_fb: false,
                     };
                     if dep_matches_pin(dep, &pr) {
-                        findings.push(GuardFinding {
+                        push_finding(findings, GuardFinding {
                             rule_id: "SC-CVE-001".to_string(),
                             level: "error".to_string(),
                             file_path: rel.to_string(),
@@ -3581,7 +4008,7 @@ fn check_manifest_or_code_file(
                             message: format!("Actively exploited dependency pin detected ({pin_label})."),
                             remediation: (*cve_fix).to_string(),
                             estimated_monthly_savings_usd: None,
-                        });
+                        })?;
                         break;
                     }
                 }
@@ -3591,7 +4018,7 @@ fn check_manifest_or_code_file(
             let lineno = idx + 1;
             let lower = line.to_ascii_lowercase();
             if lower.contains(&legacy_mor_pkg) {
-                findings.push(GuardFinding {
+                push_finding(findings, GuardFinding {
                     rule_id: "SC-PAY-001".to_string(),
                     level: "error".to_string(),
                     file_path: rel.to_string(),
@@ -3599,7 +4026,7 @@ fn check_manifest_or_code_file(
                     message: "Sunsetting Merchant of Record dependency detected (terminates March 31, 2027).".to_string(),
                     remediation: "Migrate billing integration to Polar.sh or Stripe Managed Payments.".to_string(),
                     estimated_monthly_savings_usd: None,
-                });
+                })?;
             }
             if fname_low == "pyproject.toml" {
                 let toml_code = strip_hash_comment_outside_quotes(line);
@@ -3610,7 +4037,7 @@ fn check_manifest_or_code_file(
                     let after_key = toml_code[pos + "requires-python".len()..].trim_start();
                     if let Some(val) = after_key.strip_prefix('=') {
                         if contains_eol_python_ver(val) {
-                            findings.push(GuardFinding {
+                            push_finding(findings, GuardFinding {
                                 rule_id: "SC-PY-001".to_string(),
                                 level: "warning".to_string(),
                                 file_path: rel.to_string(),
@@ -3618,7 +4045,7 @@ fn check_manifest_or_code_file(
                                 message: "End-of-life Python floor (<3.10) declared in pyproject.toml.".to_string(),
                                 remediation: "Raise requires-python to >=3.11.".to_string(),
                                 estimated_monthly_savings_usd: None,
-                            });
+                            })?;
                             break;
                         }
                     }
@@ -3626,7 +4053,7 @@ fn check_manifest_or_code_file(
                 }
             }
             if fname_low.starts_with("requirements") && is_eol_python_requirements_line(&lower) {
-                findings.push(GuardFinding {
+                push_finding(findings, GuardFinding {
                     rule_id: "SC-PY-001".to_string(),
                     level: "warning".to_string(),
                     file_path: rel.to_string(),
@@ -3634,12 +4061,12 @@ fn check_manifest_or_code_file(
                     message: "End-of-life Python pin (<3.10) declared in requirements.".to_string(),
                     remediation: "Upgrade Python target to >=3.11.".to_string(),
                     estimated_monthly_savings_usd: None,
-                });
+                })?;
             }
             if (fname_low == ".python-version" && is_eol_python_version_file_line(line))
                 || (is_dockerfile && contains_eol_python_prefix(&lower, "python:3"))
             {
-                findings.push(GuardFinding {
+                push_finding(findings, GuardFinding {
                     rule_id: "SC-PY-001".to_string(),
                     level: "warning".to_string(),
                     file_path: rel.to_string(),
@@ -3647,13 +4074,13 @@ fn check_manifest_or_code_file(
                     message: "End-of-life Python floor (<3.10) declared in manifest.".to_string(),
                     remediation: "Raise Python version floor to >=3.11.".to_string(),
                     estimated_monthly_savings_usd: None,
-                });
+                })?;
             }
             if (matches!(fname_low.as_str(), ".nvmrc" | ".node-version")
                 && is_eol_node_file_line(line))
                 || (is_dockerfile && contains_eol_node_ver(line))
             {
-                findings.push(GuardFinding {
+                push_finding(findings, GuardFinding {
                     rule_id: "SC-NODE-001".to_string(),
                     level: "warning".to_string(),
                     file_path: rel.to_string(),
@@ -3661,10 +4088,10 @@ fn check_manifest_or_code_file(
                     message: "End-of-life Node.js runtime referenced in manifest.".to_string(),
                     remediation: "Upgrade Node.js runtime to active LTS (>=22).".to_string(),
                     estimated_monthly_savings_usd: None,
-                });
+                })?;
             }
             if has_live_secret_pattern(line) {
-                findings.push(GuardFinding {
+                push_finding(findings, GuardFinding {
                     rule_id: "SC-SEC-001".to_string(),
                     level: "error".to_string(),
                     file_path: rel.to_string(),
@@ -3672,18 +4099,18 @@ fn check_manifest_or_code_file(
                     message: "Hardcoded credential pattern detected in manifest.".to_string(),
                     remediation: "Remove secret from committed file and rotate immediately.".to_string(),
                     estimated_monthly_savings_usd: None,
-                });
+                })?;
             }
         }
         if !is_code_target {
-            return;
+            return Ok(());
         }
     }
 
     if is_config_sec_target {
         for (idx, line) in lines.iter().enumerate() {
             if has_live_secret_pattern(line) {
-                findings.push(GuardFinding {
+                push_finding(findings, GuardFinding {
                     rule_id: "SC-SEC-001".to_string(),
                     level: "error".to_string(),
                     file_path: rel.to_string(),
@@ -3691,17 +4118,17 @@ fn check_manifest_or_code_file(
                     message: "Hardcoded credential pattern detected in manifest.".to_string(),
                     remediation: "Remove secret from committed file and rotate immediately.".to_string(),
                     estimated_monthly_savings_usd: None,
-                });
+                })?;
             }
         }
-        return;
+        return Ok(());
     }
 
     if is_code_target {
         for (idx, line) in lines.iter().enumerate() {
             let lineno = idx + 1;
             if has_live_secret_pattern(line) {
-                findings.push(GuardFinding {
+                push_finding(findings, GuardFinding {
                     rule_id: "SC-SEC-001".to_string(),
                     level: "error".to_string(),
                     file_path: rel.to_string(),
@@ -3709,7 +4136,7 @@ fn check_manifest_or_code_file(
                     message: "Hardcoded credential pattern detected in source code.".to_string(),
                     remediation: "Load secrets exclusively from environment variables or Worker secret bindings.".to_string(),
                     estimated_monthly_savings_usd: None,
-                });
+                })?;
             }
             if is_shell_sec_target
                 || line_is_non_code_comment(line.trim_start(), fname, &ext_low)
@@ -3718,7 +4145,7 @@ fn check_manifest_or_code_file(
             }
             let line_low = line.to_ascii_lowercase();
             if line_low.contains(&legacy_mor_host) {
-                findings.push(GuardFinding {
+                push_finding(findings, GuardFinding {
                     rule_id: "SC-PAY-001".to_string(),
                     level: "error".to_string(),
                     file_path: rel.to_string(),
@@ -3726,10 +4153,10 @@ fn check_manifest_or_code_file(
                     message: "Sunsetting LemonSqueezy API endpoint referenced in code.".to_string(),
                     remediation: "Migrate billing API endpoints to Polar.sh or Stripe Managed Payments.".to_string(),
                     estimated_monthly_savings_usd: None,
-                });
+                })?;
             }
             if retired_models.iter().any(|m| line_low.contains(m)) {
-                findings.push(GuardFinding {
+                push_finding(findings, GuardFinding {
                     rule_id: "SC-AI-001".to_string(),
                     level: "error".to_string(),
                     file_path: rel.to_string(),
@@ -3737,10 +4164,11 @@ fn check_manifest_or_code_file(
                     message: "Retired or legacy high-cost AI model identifier referenced in code.".to_string(),
                     remediation: "Migrate to deepseek-v3, gpt-4.1-mini, or gemini-2.5-flash (see StackCaliper benchmarks).".to_string(),
                     estimated_monthly_savings_usd: Some(42),
-                });
+                })?;
             }
         }
     }
+    Ok(())
 }
 
 fn find_git_repo_and_dir(start_dir: &Path) -> Option<(PathBuf, PathBuf)> {
@@ -3770,12 +4198,27 @@ fn find_git_repo_and_dir(start_dir: &Path) -> Option<(PathBuf, PathBuf)> {
                         } else {
                             cur.join(gd_path)
                         };
-                        let gd_meta = fs::symlink_metadata(&gd_abs).ok()?;
+                        let mut chk = PathBuf::new();
+                        for comp in gd_abs.components() {
+                            match comp {
+                                Component::ParentDir => {
+                                    chk.pop();
+                                }
+                                Component::CurDir => {}
+                                _ => {
+                                    chk.push(comp.as_os_str());
+                                    let cm = fs::symlink_metadata(&chk).ok()?;
+                                    if cm.file_type().is_symlink() {
+                                        return None;
+                                    }
+                                }
+                            }
+                        }
+                        let gd_meta = fs::symlink_metadata(&chk).ok()?;
                         if gd_meta.file_type().is_symlink() || !gd_meta.file_type().is_dir() {
                             return None;
                         }
-                        let resolved = gd_abs.canonicalize().ok()?;
-                        return Some((cur, resolved));
+                        return Some((cur, chk));
                     }
                 }
                 return None;
@@ -3798,6 +4241,9 @@ fn parse_git_index(index_path: &Path) -> Option<(BTreeSet<String>, BTreeSet<Stri
         return None;
     }
     let entry_count = u32::from_be_bytes([idx[8], idx[9], idx[10], idx[11]]) as usize;
+    if entry_count > MAX_GIT_INDEX_ENTRIES {
+        return None;
+    }
     let end_limit = idx.len().checked_sub(20)?;
     let mut tracked_files = BTreeSet::new();
     let mut tracked_dirs = BTreeSet::new();
@@ -3826,6 +4272,9 @@ fn parse_git_index(index_path: &Path) -> Option<(BTreeSet<String>, BTreeSet<Stri
             return None;
         }
         let nul_rel = idx[name_start..end_limit].iter().position(|b| *b == 0)?;
+        if nul_rel == 0 {
+            return None;
+        }
         let nul_pos = name_start + nul_rel;
         let entry_path = String::from_utf8_lossy(&idx[name_start..nul_pos]).into_owned();
         let mut slash = entry_path.rfind('/');
@@ -4054,7 +4503,8 @@ struct GitRepoState {
     repo_root: PathBuf,
     tracked_files: BTreeSet<String>,
     tracked_dirs: BTreeSet<String>,
-    gi_cache: BTreeMap<String, Option<Vec<GitignoreRule>>>,
+    gi_cache: BTreeMap<String, Option<Rc<[GitignoreRule]>>>,
+    dir_ignore_cache: BTreeMap<String, bool>,
 }
 
 impl GitRepoState {
@@ -4066,17 +4516,18 @@ impl GitRepoState {
             tracked_files,
             tracked_dirs,
             gi_cache: BTreeMap::new(),
+            dir_ignore_cache: BTreeMap::new(),
         })
     }
 
-    fn load_rules_for_dir(&mut self, gi_dir_rel: &str) -> Option<&[GitignoreRule]> {
+    fn load_rules_for_dir(&mut self, gi_dir_rel: &str) -> Option<Rc<[GitignoreRule]>> {
         if !self.gi_cache.contains_key(gi_dir_rel) {
             let gi_path = if gi_dir_rel.is_empty() {
                 self.repo_root.join(".gitignore")
             } else {
                 self.repo_root.join(gi_dir_rel).join(".gitignore")
             };
-            let entry = match fs::symlink_metadata(&gi_path) {
+            let entry: Option<Rc<[GitignoreRule]>> = match fs::symlink_metadata(&gi_path) {
                 Ok(meta) if meta.file_type().is_file() => {
                     match read_bounded_bytes(&gi_path, MAX_GITIGNORE_BYTES) {
                         Ok(raw) => {
@@ -4097,17 +4548,19 @@ impl GitRepoState {
                             if overflow {
                                 None
                             } else {
-                                Some(rules)
+                                Some(Rc::from(rules))
                             }
                         }
                         Err(_) => None,
                     }
                 }
-                _ => Some(Vec::new()),
+                Ok(_) => None,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => Some(Rc::from(Vec::new())),
+                Err(_) => None,
             };
             self.gi_cache.insert(gi_dir_rel.to_string(), entry);
         }
-        self.gi_cache.get(gi_dir_rel).and_then(|o| o.as_deref())
+        self.gi_cache.get(gi_dir_rel).and_then(|o| o.clone())
     }
 
     fn is_ignored_exact(&mut self, repo_rel: &str, is_dir: bool) -> bool {
@@ -4121,8 +4574,8 @@ impl GitRepoState {
         }
         let mut ignored = false;
         for gd in gi_dirs {
-            let rules_owned: Vec<GitignoreRule> = match self.load_rules_for_dir(&gd) {
-                Some(r) => r.to_vec(),
+            let rules_owned: Rc<[GitignoreRule]> = match self.load_rules_for_dir(&gd) {
+                Some(r) => r,
                 None => return false,
             };
             let local_rel = if gd.is_empty() {
@@ -4136,7 +4589,7 @@ impl GitRepoState {
                     None => continue,
                 }
             };
-            for r in &rules_owned {
+            for r in rules_owned.iter() {
                 if r.dir_only && !is_dir {
                     continue;
                 }
@@ -4154,79 +4607,237 @@ impl GitRepoState {
     }
 
     fn is_ignored(&mut self, repo_rel: &str, is_dir: bool) -> bool {
+        if is_dir {
+            if let Some(&cached) = self.dir_ignore_cache.get(repo_rel) {
+                return cached;
+            }
+        }
         let segs: Vec<&str> = repo_rel.split('/').collect();
         let mut acc = Vec::new();
         for seg in &segs[..segs.len().saturating_sub(1)] {
             acc.push(*seg);
             let parent_rel = acc.join("/");
-            if self.is_ignored_exact(&parent_rel, true) {
+            let parent_ign = if let Some(&cached) = self.dir_ignore_cache.get(&parent_rel) {
+                cached
+            } else {
+                let res = self.is_ignored_exact(&parent_rel, true);
+                self.dir_ignore_cache.insert(parent_rel.clone(), res);
+                res
+            };
+            if parent_ign {
+                if is_dir {
+                    self.dir_ignore_cache.insert(repo_rel.to_string(), true);
+                }
                 return true;
             }
         }
-        self.is_ignored_exact(repo_rel, is_dir)
+        let final_ign = self.is_ignored_exact(repo_rel, is_dir);
+        if is_dir {
+            self.dir_ignore_cache.insert(repo_rel.to_string(), final_ign);
+        }
+        final_ign
     }
 }
 
 fn scan_single_file(
-    path: &Path,
+    read_path: &Path,
+    logical_path: &Path,
     rel: &str,
     findings: &mut Vec<GuardFinding>,
     force_content_wf: bool,
+    total_bytes: Option<&AtomicUsize>,
+    live_rules: &[LiveOverlayRule],
 ) -> io::Result<()> {
-    let raw_bytes = read_bounded_bytes(path, MAX_SCANNABLE_FILE_BYTES)?;
-    let text = decode_scannable_bytes(&raw_bytes);
-    let fname_cow = path
+    if rel.len() > MAX_REL_PATH_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("Relative path exceeds maximum safe limit ({MAX_REL_PATH_BYTES} bytes)"),
+        ));
+    }
+    let raw_bytes = read_bounded_bytes(read_path, MAX_SCANNABLE_FILE_BYTES)?;
+    if let Some(counter) = total_bytes {
+        let prev = counter.fetch_add(raw_bytes.len(), Ordering::Relaxed);
+        if prev.saturating_add(raw_bytes.len()) > MAX_TOTAL_SCANNED_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Total scanned byte budget exceeded ({MAX_TOTAL_SCANNED_BYTES} bytes)"),
+            ));
+        }
+    }
+    let fname_cow = logical_path
         .file_name()
         .map(|s| s.to_string_lossy())
         .unwrap_or_default();
     let fname = fname_cow.as_ref();
     let fname_low = fname.to_ascii_lowercase();
-    let ext_low = path
+    let ext_low = logical_path
         .extension()
         .map(|s| s.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
+    let is_json_man = matches!(
+        fname_low.as_str(),
+        "package.json" | "package-lock.json" | "composer.json" | "composer.lock" | "pipfile.lock"
+    );
+    let text = if is_json_man {
+        decode_json_manifest_strict(&raw_bytes, logical_path)?
+    } else {
+        decode_scannable_bytes(&raw_bytes)
+    };
     if matches!(
         fname_low.as_str(),
         "wrangler.toml" | "wrangler.jsonc" | "wrangler.json"
     ) {
-        check_wrangler_file(path, rel, &raw_bytes, findings);
-        run_compiled_rules_on_file(path, rel, &text, false, findings, None);
-        if findings.len() > MAX_FINDINGS {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("Guard findings exceed maximum safe limit ({MAX_FINDINGS})"),
-            ));
-        }
+        check_wrangler_file(logical_path, rel, &raw_bytes, findings)?;
+        run_compiled_rules_on_file(logical_path, rel, &text, false, findings, None, live_rules)?;
         return Ok(());
     }
-    let mut is_wf = is_workflow_or_action_path(path);
+    let mut is_wf = is_workflow_or_action_path(logical_path);
     if !is_wf && force_content_wf && matches!(ext_low.as_str(), "yml" | "yaml") {
         is_wf = (text.contains("runs-on:") && text.contains("steps:"))
             || (text.contains("on:") && text.contains("jobs:"));
     }
     if is_wf {
-        check_workflow_file(rel, &text, findings);
-        run_compiled_rules_on_file(path, rel, &text, true, findings, None);
+        check_workflow_file(rel, &text, findings)?;
+        run_compiled_rules_on_file(logical_path, rel, &text, true, findings, None, live_rules)?;
     } else {
         let deps = if is_manifest_filename(fname, &ext_low) {
-            Some(extract_manifest_dependencies(&fname_low, &ext_low, &text))
+            Some(extract_manifest_dependencies(&fname_low, &ext_low, &text)?)
         } else {
             None
         };
-        check_manifest_or_code_file(path, rel, &text, findings, deps.as_deref());
-        run_compiled_rules_on_file(path, rel, &text, false, findings, deps.as_deref());
-    }
-    if findings.len() > MAX_FINDINGS {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("Guard findings exceed maximum safe limit ({MAX_FINDINGS})"),
-        ));
+        check_manifest_or_code_file(logical_path, rel, &text, findings, deps.as_deref())?;
+        run_compiled_rules_on_file(logical_path, rel, &text, false, findings, deps.as_deref(), live_rules)?;
     }
     Ok(())
 }
 
+struct FileScanOutcome {
+    idx: usize,
+    result: io::Result<Vec<GuardFinding>>,
+}
+
+fn parse_pos_usize_env(name: &str) -> Option<usize> {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|&n| n >= 1)
+}
+
+fn env_nonempty(name: &str) -> bool {
+    std::env::var(name).ok().is_some_and(|v| !v.trim().is_empty())
+}
+
+fn resolve_guard_worker_threads(file_count: usize, requested: Option<usize>) -> usize {
+    if file_count < 4 {
+        return 1;
+    }
+    if let Some(req) = requested {
+        return req.clamp(1, 32).min(file_count);
+    }
+    if env_nonempty("PYTEST_XDIST_WORKER") || env_nonempty("STACKCALIPER_TEST_SHARD_WORKER") {
+        return 1;
+    }
+    let raw = parse_pos_usize_env("STACKCALIPER_WORKERS")
+        .or_else(|| parse_pos_usize_env("STACKCALIPER_MAX_WORKERS"))
+        .or_else(|| parse_pos_usize_env("GH_RUNNER_MAX_WORKERS"))
+        .or_else(|| parse_pos_usize_env("RAYON_NUM_THREADS"))
+        .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
+    raw.clamp(1, 24).min(file_count)
+}
+
+#[cfg(test)]
+fn scan_candidates_with_workers(
+    scannable: &[(PathBuf, PathBuf, String)],
+    workers: usize,
+) -> io::Result<Vec<GuardFinding>> {
+    scan_candidates_with_workers_and_live(scannable, workers, &[])
+}
+
+fn scan_candidates_with_workers_and_live(
+    scannable: &[(PathBuf, PathBuf, String)],
+    workers: usize,
+    live_rules: &[LiveOverlayRule],
+) -> io::Result<Vec<GuardFinding>> {
+    if scannable.is_empty() {
+        return Ok(Vec::new());
+    }
+    let total_bytes = AtomicUsize::new(0);
+    if workers <= 1 || scannable.len() < 4 {
+        let mut out = Vec::new();
+        for (read_path, logical_path, rel) in scannable {
+            scan_single_file(read_path, logical_path, rel, &mut out, false, Some(&total_bytes), live_rules)?;
+        }
+        return Ok(out);
+    }
+    let next_idx = AtomicUsize::new(0);
+    let abort_idx = AtomicUsize::new(usize::MAX);
+    let mut outcomes: Vec<FileScanOutcome> = std::thread::scope(|scope| -> io::Result<Vec<FileScanOutcome>> {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut local = Vec::new();
+                    loop {
+                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                        if idx >= scannable.len() || idx >= abort_idx.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let (read_path, logical_path, rel) = &scannable[idx];
+                        let mut file_findings = Vec::new();
+                        let res = scan_single_file(read_path, logical_path, rel, &mut file_findings, false, Some(&total_bytes), live_rules)
+                            .map(|()| file_findings);
+                        if res.is_err() {
+                            abort_idx.fetch_min(idx, Ordering::Relaxed);
+                        }
+                        local.push(FileScanOutcome { idx, result: res });
+                    }
+                    local
+                })
+            })
+            .collect();
+        let mut merged = Vec::with_capacity(scannable.len());
+        let mut join_err: Option<io::Error> = None;
+        for h in handles {
+            match h.join() {
+                Ok(chunk) => merged.extend(chunk),
+                Err(_) => {
+                    abort_idx.store(0, Ordering::Relaxed);
+                    if join_err.is_none() {
+                        join_err = Some(io::Error::other("Guard worker thread panicked"));
+                    }
+                }
+            }
+        }
+        if let Some(err) = join_err {
+            return Err(err);
+        }
+        Ok(merged)
+    })?;
+    outcomes.sort_by_key(|o| o.idx);
+    let mut out = Vec::new();
+    for item in outcomes {
+        for f in item.result? {
+            push_finding(&mut out, f)?;
+        }
+    }
+    Ok(out)
+}
+
 /// Scan a directory tree or single file cleanly and return sorted findings.
 pub fn scan_repository(target: &Path) -> io::Result<Vec<GuardFinding>> {
+    scan_repository_with_live_rules(target, None, &[])
+}
+
+/// Scan a directory tree or single file using an optional explicit worker thread count.
+pub fn scan_repository_with_workers(target: &Path, requested_workers: Option<usize>) -> io::Result<Vec<GuardFinding>> {
+    scan_repository_with_live_rules(target, requested_workers, &[])
+}
+
+/// Scan a directory tree or single file with optional worker count and verified SC-LIVE-* overlay rules.
+pub fn scan_repository_with_live_rules(
+    target: &Path,
+    requested_workers: Option<usize>,
+    live_rules: &[LiveOverlayRule],
+) -> io::Result<Vec<GuardFinding>> {
     let lmeta = fs::symlink_metadata(target).map_err(|e| {
         io::Error::new(
             io::ErrorKind::NotFound,
@@ -4264,23 +4875,34 @@ pub fn scan_repository(target: &Path) -> io::Result<Vec<GuardFinding>> {
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "target".to_string());
-        scan_single_file(&root, &rel, &mut findings, true)?;
+        scan_single_file(&root, &root, &rel, &mut findings, true, None, live_rules)?;
     } else {
         let mut git_state = GitRepoState::load(&root);
-        let mut candidates: Vec<(PathBuf, String)> = Vec::new();
-        let mut stack: Vec<(PathBuf, usize, bool, bool)> = vec![(root.clone(), 0, false, false)];
-        while let Some((current, depth, in_cache_subtree, in_nested_repo)) = stack.pop() {
+        let mut candidates: Vec<(PathBuf, PathBuf, String)> = Vec::new();
+        let mut visited_dirs: BTreeSet<(PathBuf, u8, bool, bool)> = BTreeSet::new();
+        visited_dirs.insert((root.clone(), 0, false, true));
+        let mut stack: Vec<(PathBuf, PathBuf, usize, bool, bool, u8, bool)> =
+            vec![(root.clone(), root.clone(), 0, false, false, 0, false)];
+        while let Some((read_dir, logical_dir, depth, in_cache_subtree, in_nested_repo, wf_ctx, in_symlink_subtree)) =
+            stack.pop()
+        {
             if depth > MAX_SCAN_DEPTH {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     format!(
                         "Directory nesting exceeds maximum scan depth ({MAX_SCAN_DEPTH}): {}",
-                        sanitize_log_field(&current.to_string_lossy())
+                        sanitize_log_field(&logical_dir.to_string_lossy())
                     ),
                 ));
             }
             let mut entries: Vec<PathBuf> = Vec::new();
-            for entry_res in fs::read_dir(&current)? {
+            for entry_res in fs::read_dir(&read_dir)? {
+                if entries.len() >= MAX_DIR_ENTRIES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("Directory exceeds maximum entry limit ({MAX_DIR_ENTRIES})"),
+                    ));
+                }
                 entries.push(entry_res?.path());
             }
             entries.sort();
@@ -4289,58 +4911,151 @@ pub fn scan_repository(target: &Path) -> io::Result<Vec<GuardFinding>> {
                     .file_name()
                     .map(|s| s.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                if ename == ".git" {
+                if ename.eq_ignore_ascii_case(".git") {
                     continue;
                 }
+                let logical_epath = logical_dir.join(&ename);
                 let emeta = fs::symlink_metadata(&epath).map_err(|e| {
                     io::Error::new(
                         e.kind(),
                         format!(
                             "Failed reading metadata for {}: {}",
-                            sanitize_log_field(&epath.to_string_lossy()),
+                            sanitize_log_field(&logical_epath.to_string_lossy()),
                             sanitize_log_field(&e.to_string())
                         ),
                     )
                 })?;
-                let ft = emeta.file_type();
-                if ft.is_symlink() {
-                    continue;
-                }
-                let rel_path = match epath.strip_prefix(&root) {
+                let is_symlink_entry = emeta.file_type().is_symlink();
+                let (read_path, resolved_meta) = if is_symlink_entry {
+                    let target_canon = epath.canonicalize().map_err(|e| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!(
+                                "Broken or looping symbolic link {}: {}",
+                                sanitize_log_field(&logical_epath.to_string_lossy()),
+                                sanitize_log_field(&e.to_string())
+                            ),
+                        )
+                    })?;
+                    if !target_canon.starts_with(&root) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!(
+                                "Symbolic link escapes scan root: {}",
+                                sanitize_log_field(&logical_epath.to_string_lossy())
+                            ),
+                        ));
+                    }
+                    if target_canon.strip_prefix(&root).unwrap_or(&target_canon).components().any(|c| {
+                        matches!(c, Component::Normal(s) if s.to_string_lossy().eq_ignore_ascii_case(".git"))
+                    }) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!(
+                                "Symbolic link targets .git metadata: {}",
+                                sanitize_log_field(&logical_epath.to_string_lossy())
+                            ),
+                        ));
+                    }
+                    let tm = fs::symlink_metadata(&target_canon)?;
+                    if !(tm.file_type().is_file() || tm.file_type().is_dir()) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!(
+                                "Symbolic link targets non-regular entry: {}",
+                                sanitize_log_field(&logical_epath.to_string_lossy())
+                            ),
+                        ));
+                    }
+                    (target_canon, tm)
+                } else {
+                    (epath.clone(), emeta)
+                };
+                let ft = resolved_meta.file_type();
+                let rel_path = match logical_epath.strip_prefix(&root) {
                     Ok(r) => r,
                     Err(_) => continue,
                 };
                 let rel_posix = rel_path_to_posix(rel_path);
+                if rel_posix.len() > MAX_REL_PATH_BYTES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("Relative path exceeds maximum safe limit ({MAX_REL_PATH_BYTES} bytes)"),
+                    ));
+                }
+                let logical_repo_rel = git_state.as_ref().and_then(|gs| {
+                    logical_epath
+                        .strip_prefix(&root)
+                        .ok()
+                        .and_then(|sub| root.strip_prefix(&gs.repo_root).ok().map(|pfx| pfx.join(sub)))
+                        .map(|full| rel_path_to_posix(&full))
+                });
+                let ename_low = ename.to_ascii_lowercase();
                 if ft.is_dir() {
                     if depth + 1 > MAX_SCAN_DEPTH {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
                             format!(
                                 "Directory nesting exceeds maximum scan depth ({MAX_SCAN_DEPTH}): {}",
-                                sanitize_log_field(&epath.to_string_lossy())
+                                sanitize_log_field(&logical_epath.to_string_lossy())
                             ),
                         ));
                     }
+                    let next_wf_ctx = if ename_low == ".github" {
+                        wf_ctx | 1
+                    } else if (wf_ctx & 1) != 0 && matches!(ename_low.as_str(), "workflows" | "actions") {
+                        wf_ctx | 2
+                    } else {
+                        wf_ctx & !1
+                    };
                     let child_nested =
-                        in_nested_repo || fs::symlink_metadata(epath.join(".git")).is_ok();
+                        in_nested_repo || fs::symlink_metadata(read_path.join(".git")).is_ok();
                     let next_cache =
                         in_cache_subtree || CANDIDATE_CACHE_DIRS.contains(&ename.as_str());
-                    if next_cache && !child_nested {
-                        if let Some(gs) = git_state.as_mut() {
-                            if let Ok(resolved) = epath.canonicalize() {
-                                if let Ok(rr) = resolved.strip_prefix(&gs.repo_root) {
-                                    let repo_rel = rel_path_to_posix(rr);
-                                    if !repo_rel.is_empty()
-                                        && !gs.tracked_dirs.contains(&repo_rel)
-                                        && gs.is_ignored(&repo_rel, true)
-                                    {
-                                        continue;
-                                    }
-                                }
+                    let next_sym = in_symlink_subtree || is_symlink_entry;
+                    let allow_gi_skip = !child_nested && !next_sym;
+                    if next_cache && allow_gi_skip {
+                        if let (Some(gs), Some(repo_rel)) =
+                            (git_state.as_mut(), logical_repo_rel.as_deref())
+                        {
+                            if !repo_rel.is_empty()
+                                && !gs.tracked_dirs.contains(repo_rel)
+                                && gs.is_ignored(repo_rel, true)
+                            {
+                                continue;
                             }
                         }
                     }
-                    stack.push((epath, depth + 1, next_cache, child_nested));
+                    let visit_key = (read_path.clone(), next_wf_ctx, next_cache, allow_gi_skip);
+                    if is_symlink_entry {
+                        if visited_dirs.contains(&visit_key) {
+                            continue;
+                        }
+                        if visited_dirs.len() >= MAX_VISITED_DIRS {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                format!("Visited directory count exceeds limit ({MAX_VISITED_DIRS})"),
+                            ));
+                        }
+                        visited_dirs.insert(visit_key);
+                    } else if !visited_dirs.contains(&visit_key) {
+                        if visited_dirs.len() >= MAX_VISITED_DIRS {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                format!("Visited directory count exceeds limit ({MAX_VISITED_DIRS})"),
+                            ));
+                        }
+                        visited_dirs.insert(visit_key);
+                    }
+                    stack.push((
+                        read_path,
+                        logical_epath,
+                        depth + 1,
+                        next_cache,
+                        child_nested,
+                        next_wf_ctx,
+                        next_sym,
+                    ));
                 } else if ft.is_file() {
                     if candidates.len() >= MAX_SCANNED_FILES {
                         return Err(io::Error::new(
@@ -4350,39 +5065,39 @@ pub fn scan_repository(target: &Path) -> io::Result<Vec<GuardFinding>> {
                             ),
                         ));
                     }
-                    if !in_nested_repo {
-                        if let Some(gs) = git_state.as_mut() {
-                            if let Ok(resolved) = epath.canonicalize() {
-                                if let Ok(rr) = resolved.strip_prefix(&gs.repo_root) {
-                                    let repo_rel = rel_path_to_posix(rr);
-                                    if !repo_rel.is_empty() && !gs.tracked_files.contains(&repo_rel)
-                                    {
-                                        if in_cache_subtree && gs.is_ignored(&repo_rel, false) {
-                                            continue;
-                                        }
-                                        let ename_low = ename.to_ascii_lowercase();
-                                        if !LOCAL_ENV_TEMPLATES.contains(&ename_low.as_str())
-                                            && is_dot_env_or_vars_file(&ename)
-                                            && gs.is_ignored(&repo_rel, false)
-                                        {
-                                            continue;
-                                        }
-                                    }
+                    let allow_gi_skip = !in_nested_repo && !in_symlink_subtree && !is_symlink_entry;
+                    if allow_gi_skip {
+                        if let (Some(gs), Some(repo_rel)) =
+                            (git_state.as_mut(), logical_repo_rel.as_deref())
+                        {
+                            if !repo_rel.is_empty() && !gs.tracked_files.contains(repo_rel) {
+                                if in_cache_subtree && gs.is_ignored(repo_rel, false) {
+                                    continue;
+                                }
+                                if !LOCAL_ENV_TEMPLATES.contains(&ename_low.as_str())
+                                    && is_dot_env_or_vars_file(&ename)
+                                    && gs.is_ignored(repo_rel, false)
+                                {
+                                    continue;
                                 }
                             }
                         }
                     }
-                    candidates.push((epath, rel_posix));
+                    candidates.push((read_path, logical_epath, rel_posix));
                 }
             }
         }
-        candidates.sort_by(|a, b| a.1.cmp(&b.1));
-        for (path, rel) in candidates {
-            let is_wf = is_workflow_or_action_path(&path);
-            if !is_scannable_file(&path, is_wf) {
-                continue;
-            }
-            scan_single_file(&path, &rel, &mut findings, false)?;
+        candidates.sort_by(|a, b| a.2.cmp(&b.2));
+        let scannable: Vec<(PathBuf, PathBuf, String)> = candidates
+            .into_iter()
+            .filter(|(_, logical_path, _)| {
+                let is_wf = is_workflow_or_action_path(logical_path);
+                is_scannable_file(logical_path, is_wf)
+            })
+            .collect();
+        let workers = resolve_guard_worker_threads(scannable.len(), requested_workers);
+        for f in scan_candidates_with_workers_and_live(&scannable, workers, live_rules)? {
+            push_finding(&mut findings, f)?;
         }
     }
 
@@ -4408,6 +5123,7 @@ pub fn scan_repository(target: &Path) -> io::Result<Vec<GuardFinding>> {
 fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
+    let mut prev = '\0';
     for ch in s.chars() {
         let code = ch as u32;
         match ch {
@@ -4416,6 +5132,8 @@ fn json_escape(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            '#' if prev == '#' => out.push_str("\\u0023"),
+            ':' if prev == ':' => out.push_str("\\u003a"),
             _ if code < 0x20
                 || (0x7F..=0x9F).contains(&code)
                 || code == 0x2028
@@ -4426,6 +5144,7 @@ fn json_escape(s: &str) -> String {
             }
             c => out.push(c),
         }
+        prev = ch;
     }
     out.push('"');
     out
@@ -4456,6 +5175,13 @@ pub struct RiskSummary {
 }
 
 pub fn compute_risk_summary(findings: &[GuardFinding]) -> RiskSummary {
+    compute_risk_summary_with_live_rules(findings, &[])
+}
+
+pub fn compute_risk_summary_with_live_rules(
+    findings: &[GuardFinding],
+    live_rules: &[LiveOverlayRule],
+) -> RiskSummary {
     let mut error_count = 0usize;
     let mut warning_count = 0usize;
     let mut info_count = 0usize;
@@ -4485,6 +5211,11 @@ pub fn compute_risk_summary(findings: &[GuardFinding]) -> RiskSummary {
             entry.rules_checked += 1;
         }
     }
+    for lr in live_rules {
+        if let Some(entry) = category_breakdown.get_mut(lr.category.as_str()) {
+            entry.rules_checked += 1;
+        }
+    }
 
     for f in findings {
         if f.level == "error" {
@@ -4497,7 +5228,8 @@ pub fn compute_risk_summary(findings: &[GuardFinding]) -> RiskSummary {
         if f.rule_id.starts_with("SC-SEC-")
             || f.rule_id.starts_with("SC-CRED-")
             || f.rule_id.starts_with("SC-CVE-")
-            || (f.rule_id.starts_with("SC-ADV-") && f.level == "error")
+            || f.rule_id.starts_with("SC-LIVE-CRED-")
+            || ((f.rule_id.starts_with("SC-ADV-") || f.rule_id.starts_with("SC-LIVE-ADV-")) && f.level == "error")
         {
             immediate_sla = true;
         }
@@ -4553,14 +5285,21 @@ pub fn compute_risk_summary(findings: &[GuardFinding]) -> RiskSummary {
         error_count,
         warning_count,
         info_count,
-        active_rules_checked: RULE_DESCRIPTORS.len() + GENERATED_RULES.len(),
+        active_rules_checked: RULE_DESCRIPTORS.len() + GENERATED_RULES.len() + live_rules.len(),
         formula: "min(100, errors * 25 + warnings * 10 + info * 3)",
         category_breakdown,
     }
 }
 
 pub fn findings_to_markdown(findings: &[GuardFinding]) -> String {
-    let summary = compute_risk_summary(findings);
+    findings_to_markdown_with_live_rules(findings, &[])
+}
+
+pub fn findings_to_markdown_with_live_rules(
+    findings: &[GuardFinding],
+    live_rules: &[LiveOverlayRule],
+) -> String {
+    let summary = compute_risk_summary_with_live_rules(findings, live_rules);
     let cap_label = if summary.capped_at_100 {
         "capped at 100"
     } else {
@@ -4640,12 +5379,14 @@ pub fn findings_to_markdown(findings: &[GuardFinding]) -> String {
         let msg = sanitize_md_cell(&f.message);
         let fix = sanitize_md_cell(&f.remediation);
         let loc = sanitize_md_cell(&f.file_path);
+        let rid = sanitize_md_cell(&f.rule_id);
+        let lvl = sanitize_md_cell(&f.level.to_ascii_uppercase());
         out.push_str(&format!(
             "| `{} {}` | +{} | `{}` | `{}:{}` | {} | {} |\n",
             sev_tag,
-            f.level.to_ascii_uppercase(),
+            lvl,
             pts,
-            f.rule_id,
+            rid,
             loc,
             f.line,
             msg,
@@ -4662,7 +5403,7 @@ pub fn findings_to_markdown(findings: &[GuardFinding]) -> String {
     for f in findings.iter().take(8) {
         out.push_str(&format!(
             "- [{}] {}:{}: {}\n+ Fix: {}\n",
-            f.rule_id,
+            sanitize_diff_text(&f.rule_id),
             sanitize_diff_text(&f.file_path),
             f.line,
             sanitize_diff_text(&f.message),
@@ -4674,7 +5415,14 @@ pub fn findings_to_markdown(findings: &[GuardFinding]) -> String {
 }
 
 pub fn findings_to_json(findings: &[GuardFinding]) -> String {
-    let summary = compute_risk_summary(findings);
+    findings_to_json_with_live_rules(findings, &[])
+}
+
+pub fn findings_to_json_with_live_rules(
+    findings: &[GuardFinding],
+    live_rules: &[LiveOverlayRule],
+) -> String {
+    let summary = compute_risk_summary_with_live_rules(findings, live_rules);
     let mut items = Vec::with_capacity(findings.len());
     for f in findings {
         let savings = match f.estimated_monthly_savings_usd {
@@ -4733,6 +5481,13 @@ pub fn findings_to_json(findings: &[GuardFinding]) -> String {
 }
 
 pub fn findings_to_sarif(findings: &[GuardFinding]) -> String {
+    findings_to_sarif_with_live_rules(findings, &[])
+}
+
+pub fn findings_to_sarif_with_live_rules(
+    findings: &[GuardFinding],
+    live_rules: &[LiveOverlayRule],
+) -> String {
     let mut rules_json: Vec<String> = RULE_DESCRIPTORS
         .iter()
         .map(|r| {
@@ -4762,6 +5517,20 @@ pub fn findings_to_sarif(findings: &[GuardFinding]) -> String {
             json_escape(gr.id),
             json_escape(gr.name),
             json_escape(gr.short_description),
+        ));
+    }
+    for lr in live_rules {
+        rules_json.push(format!(
+            concat!(
+                "            {{\n",
+                "              \"id\": {},\n",
+                "              \"name\": {},\n",
+                "              \"shortDescription\": {{ \"text\": {} }}\n",
+                "            }}"
+            ),
+            json_escape(&lr.id),
+            json_escape(&lr.name),
+            json_escape(&lr.short_description),
         ));
     }
 
@@ -4829,19 +5598,1001 @@ pub fn findings_to_sarif(findings: &[GuardFinding]) -> String {
     )
 }
 
+// =========================================================================
+// Zero-dependency pure-Rust FIPS 180-4 SHA-256 / SHA-512 & RFC 8032 Ed25519
+// =========================================================================
+
+const SHA256_K: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    let mut msg = Vec::with_capacity(data.len() + 72);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0);
+    }
+    let bit_len = (data.len() as u64) * 8;
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    let mut w = [0u32; 64];
+    #[allow(clippy::chunks_exact_to_as_chunks)]
+    for chunk in msg.chunks_exact(64) {
+        for (idx, word) in w.iter_mut().take(16).enumerate() {
+            let b = idx * 4;
+            *word = u32::from_be_bytes([chunk[b], chunk[b + 1], chunk[b + 2], chunk[b + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
+            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(SHA256_K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+    let mut out = [0u8; 32];
+    for (i, val) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&val.to_be_bytes());
+    }
+    out
+}
+
+const SHA512_K: [u64; 80] = [
+    0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
+    0x3956c25bf348b538, 0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
+    0xd807aa98a3030242, 0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
+    0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235, 0xc19bf174cf692694,
+    0xe49b69c19ef14ad2, 0xefbe4786384f25e3, 0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65,
+    0x2de92c6f592b0275, 0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
+    0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f, 0xbf597fc7beef0ee4,
+    0xc6e00bf33da88fc2, 0xd5a79147930aa725, 0x06ca6351e003826f, 0x142929670a0e6e70,
+    0x27b70a8546d22ffc, 0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
+    0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6, 0x92722c851482353b,
+    0xa2bfe8a14cf10364, 0xa81a664bbc423001, 0xc24b8b70d0f89791, 0xc76c51a30654be30,
+    0xd192e819d6ef5218, 0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
+    0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99, 0x34b0bcb5e19b48a8,
+    0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb, 0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3,
+    0x748f82ee5defb2fc, 0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
+    0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915, 0xc67178f2e372532b,
+    0xca273eceea26619c, 0xd186b8c721c0c207, 0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178,
+    0x06f067aa72176fba, 0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
+    0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc, 0x431d67c49c100d4c,
+    0x4cc5d4becb3e42b6, 0x597f299cfc657e2a, 0x5fcb6fab3ad6faec, 0x6c44198c4a475817,
+];
+
+fn sha512_bytes(data: &[u8]) -> [u8; 64] {
+    let mut h: [u64; 8] = [
+        0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+        0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
+    ];
+    let mut msg = Vec::with_capacity(data.len() + 144);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while (msg.len() % 128) != 112 {
+        msg.push(0);
+    }
+    let bit_len = (data.len() as u128) * 8;
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    let mut w = [0u64; 80];
+    #[allow(clippy::chunks_exact_to_as_chunks)]
+    for chunk in msg.chunks_exact(128) {
+        for (idx, word) in w.iter_mut().take(16).enumerate() {
+            let b = idx * 8;
+            *word = u64::from_be_bytes([
+                chunk[b], chunk[b + 1], chunk[b + 2], chunk[b + 3],
+                chunk[b + 4], chunk[b + 5], chunk[b + 6], chunk[b + 7],
+            ]);
+        }
+        for i in 16..80 {
+            let s0 = w[i - 15].rotate_right(1) ^ w[i - 15].rotate_right(8) ^ (w[i - 15] >> 7);
+            let s1 = w[i - 2].rotate_right(19) ^ w[i - 2].rotate_right(61) ^ (w[i - 2] >> 6);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
+            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        for i in 0..80 {
+            let s1 = e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(SHA512_K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(28) ^ a.rotate_right(34) ^ a.rotate_right(39);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+    let mut out = [0u8; 64];
+    for (i, val) in h.iter().enumerate() {
+        out[i * 8..i * 8 + 8].copy_from_slice(&val.to_be_bytes());
+    }
+    out
+}
+
+type Gf = [i64; 16];
+
+const GF_ZERO: Gf = [0; 16];
+const GF_ONE: Gf = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const GF_D2: Gf = [
+    0xf159, 0x26b2, 0x9b94, 0xebd6, 0xb156, 0x8283, 0x149a, 0x00e0,
+    0xd130, 0xeef3, 0x80f2, 0x198e, 0xfce7, 0x56df, 0xd9dc, 0x2406,
+];
+const GF_D: Gf = [
+    0x78a3, 0x1359, 0x4dca, 0x75eb, 0xd8ab, 0x4141, 0x0a4d, 0x0070,
+    0xe898, 0x7779, 0x4079, 0x8cc7, 0xfe73, 0x2b6f, 0x6cee, 0x5203,
+];
+const GF_I: Gf = [
+    0xa0b0, 0x4a0e, 0x1b27, 0xc4ee, 0xe478, 0xad2f, 0x1806, 0x2f43,
+    0xd7a7, 0x3dfb, 0x0099, 0x2b4d, 0xdf0b, 0x4fc1, 0x2480, 0x2b83,
+];
+const GF_BX: Gf = [
+    0xd51a, 0x8f25, 0x2d60, 0xc956, 0xa7b2, 0x9525, 0xc760, 0x692c,
+    0xdc5c, 0xfdd6, 0xe231, 0xc0a4, 0x53fe, 0xcd6e, 0x36d3, 0x2169,
+];
+const GF_BY: Gf = [
+    0x6658, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666,
+    0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666,
+];
+const ED25519_P_LE: [u8; 32] = [
+    0xed, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,
+];
+const ED25519_L_LE: [u8; 32] = [
+    0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
+];
+
+fn gf_car(o: &mut Gf) {
+    for i in 0..16 {
+        o[i] += 1i64 << 16;
+        let c = o[i] >> 16;
+        o[(i + 1) & 15] += c - 1 + if i == 15 { 37 * (c - 1) } else { 0 };
+        o[i] -= c << 16;
+    }
+}
+
+fn gf_add(a: &Gf, b: &Gf) -> Gf {
+    let mut o = [0i64; 16];
+    for i in 0..16 {
+        o[i] = a[i] + b[i];
+    }
+    o
+}
+
+fn gf_sub(a: &Gf, b: &Gf) -> Gf {
+    let mut o = [0i64; 16];
+    for i in 0..16 {
+        o[i] = a[i] - b[i];
+    }
+    o
+}
+
+fn gf_mul(a: &Gf, b: &Gf) -> Gf {
+    let mut t = [0i64; 31];
+    for i in 0..16 {
+        for j in 0..16 {
+            t[i + j] += a[i] * b[j];
+        }
+    }
+    let mut o = [0i64; 16];
+    for i in 0..15 {
+        o[i] = t[i] + 38 * t[i + 16];
+    }
+    o[15] = t[15];
+    gf_car(&mut o);
+    gf_car(&mut o);
+    o
+}
+
+fn gf_sq(a: &Gf) -> Gf {
+    gf_mul(a, a)
+}
+
+fn gf_sel(p: &mut Gf, q: &Gf, b: i64) {
+    let mask = !(b - 1);
+    for i in 0..16 {
+        let t = mask & (p[i] ^ q[i]);
+        p[i] ^= t;
+    }
+}
+
+fn gf_pack(n: &Gf) -> [u8; 32] {
+    let mut t = *n;
+    gf_car(&mut t);
+    gf_car(&mut t);
+    gf_car(&mut t);
+    for _ in 0..2 {
+        let mut m = [0i64; 16];
+        m[0] = t[0] - 0xffed;
+        for i in 1..15 {
+            m[i] = t[i] - 0xffff - ((m[i - 1] >> 16) & 1);
+            m[i - 1] &= 0xffff;
+        }
+        m[15] = t[15] - 0x7fff - ((m[14] >> 16) & 1);
+        let b = (m[15] >> 16) & 1;
+        m[14] &= 0xffff;
+        gf_sel(&mut t, &m, 1 - b);
+    }
+    let mut o = [0u8; 32];
+    for i in 0..16 {
+        o[2 * i] = (t[i] & 0xff) as u8;
+        o[2 * i + 1] = ((t[i] >> 8) & 0xff) as u8;
+    }
+    o
+}
+
+fn gf_unpack(s: &[u8; 32]) -> Gf {
+    let mut o = [0i64; 16];
+    for i in 0..16 {
+        o[i] = (s[2 * i] as i64) + ((s[2 * i + 1] as i64) << 8);
+    }
+    o[15] &= 0x7fff;
+    o
+}
+
+fn gf_pow2523(i: &Gf) -> Gf {
+    let mut c = *i;
+    for a in (0..=250).rev() {
+        c = gf_sq(&c);
+        if a != 1 {
+            c = gf_mul(&c, i);
+        }
+    }
+    c
+}
+
+fn gf_inv(i: &Gf) -> Gf {
+    let mut c = *i;
+    for a in (0..=253).rev() {
+        c = gf_sq(&c);
+        if a != 2 && a != 4 {
+            c = gf_mul(&c, i);
+        }
+    }
+    c
+}
+
+fn gf_is_zero(a: &Gf) -> bool {
+    gf_pack(a) == [0u8; 32]
+}
+
+fn le_lt_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    for i in (0..32).rev() {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+    }
+    false
+}
+
+fn ed_point_add(p: &[Gf; 4], q: &[Gf; 4]) -> [Gf; 4] {
+    let a = gf_mul(&gf_sub(&p[1], &p[0]), &gf_sub(&q[1], &q[0]));
+    let b = gf_mul(&gf_add(&p[1], &p[0]), &gf_add(&q[1], &q[0]));
+    let c = gf_mul(&gf_mul(&p[3], &q[3]), &GF_D2);
+    let d = gf_mul(&gf_add(&p[2], &p[2]), &q[2]);
+    let e = gf_sub(&b, &a);
+    let f = gf_sub(&d, &c);
+    let g = gf_add(&d, &c);
+    let h = gf_add(&b, &a);
+    [gf_mul(&e, &f), gf_mul(&g, &h), gf_mul(&f, &g), gf_mul(&e, &h)]
+}
+
+fn ed_point_mul(scalar_le: &[u8; 32], p: &[Gf; 4]) -> [Gf; 4] {
+    let mut q = [GF_ZERO, GF_ONE, GF_ONE, GF_ZERO];
+    for &byte in scalar_le.iter().rev() {
+        for bit in (0..8).rev() {
+            q = ed_point_add(&q, &q);
+            if ((byte >> bit) & 1) == 1 {
+                q = ed_point_add(&q, p);
+            }
+        }
+    }
+    q
+}
+
+fn ed_point_equal(p: &[Gf; 4], q: &[Gf; 4]) -> bool {
+    let lx = gf_mul(&p[0], &q[2]);
+    let rx = gf_mul(&q[0], &p[2]);
+    let ly = gf_mul(&p[1], &q[2]);
+    let ry = gf_mul(&q[1], &p[2]);
+    gf_pack(&lx) == gf_pack(&rx) && gf_pack(&ly) == gf_pack(&ry)
+}
+
+fn ed_point_decompress(data: &[u8; 32]) -> Option<[Gf; 4]> {
+    let sign = (data[31] >> 7) & 1;
+    let mut y_bytes = *data;
+    y_bytes[31] &= 0x7f;
+    if !le_lt_32(&y_bytes, &ED25519_P_LE) {
+        return None;
+    }
+    let y = gf_unpack(&y_bytes);
+    let y2 = gf_sq(&y);
+    let u = gf_sub(&y2, &GF_ONE);
+    let v = gf_add(&gf_mul(&y2, &GF_D), &GF_ONE);
+    let v_inv = gf_inv(&v);
+    let x2 = gf_mul(&u, &v_inv);
+    if gf_is_zero(&x2) {
+        if sign != 0 {
+            return None;
+        }
+        return Some([GF_ZERO, y, GF_ONE, GF_ZERO]);
+    }
+    let mut x = gf_mul(&x2, &gf_pow2523(&x2));
+    // Wait: exact sqrt formula uses x2^((p+3)/8) = x2 * x2^((p-5)/8)
+    let x_sq = gf_sq(&x);
+    if gf_pack(&x_sq) != gf_pack(&x2) {
+        x = gf_mul(&x, &GF_I);
+    }
+    if gf_pack(&gf_sq(&x)) != gf_pack(&x2) {
+        return None;
+    }
+    let xp = gf_pack(&x);
+    if (xp[0] & 1) != sign {
+        x = gf_sub(&GF_ZERO, &x);
+    }
+    Some([x, y, GF_ONE, gf_mul(&x, &y)])
+}
+
+fn sc_reduce_mod_l(hash64_le: &[u8; 64]) -> [u8; 32] {
+    let mut acc = [0u8; 33];
+    for bit_idx in (0..512).rev() {
+        let mut carry = ((hash64_le[bit_idx / 8] >> (bit_idx % 8)) & 1) as u16;
+        for b in &mut acc {
+            let v = ((*b as u16) << 1) | carry;
+            *b = (v & 0xff) as u8;
+            carry = v >> 8;
+        }
+        let mut ge = acc[32] != 0;
+        if !ge {
+            ge = true;
+            for i in (0..32).rev() {
+                if acc[i] != ED25519_L_LE[i] {
+                    ge = acc[i] > ED25519_L_LE[i];
+                    break;
+                }
+            }
+        }
+        if ge {
+            let mut borrow = 0i16;
+            for i in 0..32 {
+                let v = (acc[i] as i16) - (ED25519_L_LE[i] as i16) - borrow;
+                if v < 0 {
+                    acc[i] = (v + 256) as u8;
+                    borrow = 1;
+                } else {
+                    acc[i] = v as u8;
+                    borrow = 0;
+                }
+            }
+            acc[32] = ((acc[32] as i16) - borrow) as u8;
+        }
+    }
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&acc[..32]);
+    out
+}
+
+/// Strict RFC 8032 Ed25519 signature verification (zero crates, zero unsafe).
+pub fn ed25519_verify(pubkey: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> bool {
+    let Some(pt_a) = ed_point_decompress(pubkey) else {
+        return false;
+    };
+    let eight = [8u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let pt_id = [GF_ZERO, GF_ONE, GF_ONE, GF_ZERO];
+    if ed_point_equal(&ed_point_mul(&eight, &pt_a), &pt_id) {
+        return false;
+    }
+    let mut rs = [0u8; 32];
+    rs.copy_from_slice(&sig[..32]);
+    let Some(pt_r) = ed_point_decompress(&rs) else {
+        return false;
+    };
+    let mut s_le = [0u8; 32];
+    s_le.copy_from_slice(&sig[32..]);
+    if !le_lt_32(&s_le, &ED25519_L_LE) {
+        return false;
+    }
+    let mut k_in = Vec::with_capacity(64 + msg.len());
+    k_in.extend_from_slice(&rs);
+    k_in.extend_from_slice(pubkey);
+    k_in.extend_from_slice(msg);
+    let k_le = sc_reduce_mod_l(&sha512_bytes(&k_in));
+    let pt_g = [GF_BX, GF_BY, GF_ONE, gf_mul(&GF_BX, &GF_BY)];
+    let lhs = ed_point_mul(&s_le, &pt_g);
+    let rhs = ed_point_add(&pt_r, &ed_point_mul(&k_le, &pt_a));
+    ed_point_equal(&lhs, &rhs)
+}
+
+fn bytes_to_hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+fn hex_to_bytes_strict(hex: &str) -> Option<Vec<u8>> {
+    #[allow(clippy::manual_is_multiple_of)]
+    if hex.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    let bs = hex.as_bytes();
+    let mut i = 0;
+    while i < bs.len() {
+        let hi = match bs[i] {
+            b'0'..=b'9' => bs[i] - b'0',
+            b'a'..=b'f' => bs[i] - b'a' + 10,
+            b'A'..=b'F' => bs[i] - b'A' + 10,
+            _ => return None,
+        };
+        let lo = match bs[i + 1] {
+            b'0'..=b'9' => bs[i + 1] - b'0',
+            b'a'..=b'f' => bs[i + 1] - b'a' + 10,
+            b'A'..=b'F' => bs[i + 1] - b'A' + 10,
+            _ => return None,
+        };
+        out.push((hi << 4) | lo);
+        i += 2;
+    }
+    Some(out)
+}
+
+fn lp_append(buf: &mut Vec<u8>, s: &str) {
+    let raw = s.as_bytes();
+    buf.extend_from_slice(&(raw.len() as u32).to_be_bytes());
+    buf.extend_from_slice(raw);
+}
+
+pub fn compute_live_rules_sha256(rules: &[LiveOverlayRule]) -> String {
+    let mut sorted: Vec<&LiveOverlayRule> = rules.iter().collect();
+    sorted.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut buf = Vec::new();
+    buf.extend_from_slice(b"SC-GUARD-RULES-V1\n");
+    for r in sorted {
+        lp_append(&mut buf, &r.id);
+        lp_append(&mut buf, &r.category);
+        lp_append(&mut buf, &r.scope);
+        lp_append(&mut buf, &r.match_kind);
+        lp_append(&mut buf, &r.needle);
+        lp_append(&mut buf, &r.min_tail.to_string());
+        lp_append(&mut buf, &r.level);
+        lp_append(&mut buf, &r.name);
+        lp_append(&mut buf, &r.message);
+        lp_append(&mut buf, &r.remediation);
+        lp_append(&mut buf, &r.monthly_savings_usd.to_string());
+        lp_append(&mut buf, &r.source_url);
+        lp_append(&mut buf, &r.observed_at);
+    }
+    bytes_to_hex_lower(&sha256_bytes(&buf))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_live_rules_transcript(
+    schema_version: &str,
+    contract_version: &str,
+    polled_at: &str,
+    poll_generation: u64,
+    refresh_interval_seconds: u64,
+    base_rule_count: u64,
+    live_rule_count: usize,
+    rules_sha256: &str,
+) -> Vec<u8> {
+    let mut buf = Vec::new();
+    buf.extend_from_slice(b"SC-GUARD-LIVE-V1\n");
+    lp_append(&mut buf, schema_version);
+    lp_append(&mut buf, contract_version);
+    lp_append(&mut buf, polled_at);
+    lp_append(&mut buf, &poll_generation.to_string());
+    lp_append(&mut buf, &refresh_interval_seconds.to_string());
+    lp_append(&mut buf, &base_rule_count.to_string());
+    lp_append(&mut buf, &live_rule_count.to_string());
+    lp_append(&mut buf, rules_sha256);
+    buf
+}
+
+fn has_forbidden_live_chars(s: &str) -> bool {
+    if s.contains("##[") || s.contains("::") || s.contains('`') {
+        return true;
+    }
+    s.chars().any(|ch| {
+        let code = ch as u32;
+        code < 0x20 || (0x7F..=0x9F).contains(&code) || code == 0x2028 || code == 0x2029 || is_bidi_char(code)
+    })
+}
+
+fn is_valid_live_rule_id(rid: &str) -> bool {
+    if let Some(rest) = rid.strip_prefix("SC-LIVE-") {
+        let n = rest.len();
+        (3..=40).contains(&n) && rest.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+    } else {
+        false
+    }
+}
+
+#[derive(Debug)]
+enum LiveJsonVal {
+    Null,
+    Bool,
+    Int(i64),
+    Str(String),
+    Arr(Vec<LiveJsonVal>),
+    Obj(BTreeMap<String, LiveJsonVal>),
+}
+
+struct LiveJsonParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    depth: usize,
+    nodes: usize,
+}
+
+impl<'a> LiveJsonParser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self { bytes: src.as_bytes(), pos: 0, depth: 0, nodes: 0 }
+    }
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b' ' | b'\t' | b'\r' | b'\n') {
+            self.pos += 1;
+        }
+    }
+    fn parse_str(&mut self) -> Result<String, String> {
+        if self.pos >= self.bytes.len() || self.bytes[self.pos] != b'"' {
+            return Err("expected string".to_string());
+        }
+        self.pos += 1;
+        let mut out = String::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            self.pos += 1;
+            if b == b'"' {
+                return Ok(out);
+            }
+            if b < 0x20 {
+                return Err("unescaped control in json string".to_string());
+            }
+            if b == b'\\' {
+                if self.pos >= self.bytes.len() {
+                    return Err("truncated escape".to_string());
+                }
+                let esc = self.bytes[self.pos];
+                self.pos += 1;
+                match esc {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'b' => out.push('\u{0008}'),
+                    b'f' => out.push('\u{000C}'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'u' => {
+                        if self.pos + 4 > self.bytes.len() {
+                            return Err("truncated unicode escape".to_string());
+                        }
+                        let hex_s = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
+                            .map_err(|_| "invalid unicode escape".to_string())?;
+                        let code = u16::from_str_radix(hex_s, 16)
+                            .map_err(|_| "invalid unicode hex".to_string())?;
+                        self.pos += 4;
+                        if (0xD800..=0xDBFF).contains(&code) {
+                            if self.pos + 6 > self.bytes.len() || self.bytes[self.pos] != b'\\' || self.bytes[self.pos + 1] != b'u' {
+                                return Err("unpaired high surrogate".to_string());
+                            }
+                            let low_s = std::str::from_utf8(&self.bytes[self.pos + 2..self.pos + 6])
+                                .map_err(|_| "invalid surrogate escape".to_string())?;
+                            let low = u16::from_str_radix(low_s, 16)
+                                .map_err(|_| "invalid surrogate hex".to_string())?;
+                            if !(0xDC00..=0xDFFF).contains(&low) {
+                                return Err("invalid low surrogate".to_string());
+                            }
+                            self.pos += 6;
+                            let combined = 0x10000 + (((code as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
+                            let ch = char::from_u32(combined).ok_or_else(|| "invalid codepoint".to_string())?;
+                            out.push(ch);
+                        } else if (0xDC00..=0xDFFF).contains(&code) {
+                            return Err("unexpected low surrogate".to_string());
+                        } else {
+                            let ch = char::from_u32(code as u32).ok_or_else(|| "invalid codepoint".to_string())?;
+                            out.push(ch);
+                        }
+                    }
+                    _ => return Err("unknown json escape".to_string()),
+                }
+            } else if b < 0x80 {
+                out.push(b as char);
+            } else {
+                let rem = std::str::from_utf8(&self.bytes[self.pos - 1..])
+                    .map_err(|_| "invalid utf8 in json string".to_string())?;
+                let ch = rem.chars().next().ok_or_else(|| "invalid utf8".to_string())?;
+                out.push(ch);
+                self.pos += ch.len_utf8() - 1;
+            }
+        }
+        Err("unterminated json string".to_string())
+    }
+    fn parse_val(&mut self) -> Result<LiveJsonVal, String> {
+        self.nodes += 1;
+        if self.nodes > 50_000 {
+            return Err("live_rules_too_many_json_nodes".to_string());
+        }
+        self.skip_ws();
+        if self.pos >= self.bytes.len() {
+            return Err("unexpected eof".to_string());
+        }
+        match self.bytes[self.pos] {
+            b'"' => Ok(LiveJsonVal::Str(self.parse_str()?)),
+            b'{' => {
+                self.depth += 1;
+                if self.depth > 16 {
+                    return Err("live_rules_json_too_deep".to_string());
+                }
+                self.pos += 1;
+                let mut map = BTreeMap::new();
+                self.skip_ws();
+                if self.pos < self.bytes.len() && self.bytes[self.pos] == b'}' {
+                    self.pos += 1;
+                    self.depth -= 1;
+                    return Ok(LiveJsonVal::Obj(map));
+                }
+                loop {
+                    self.skip_ws();
+                    let k = self.parse_str()?;
+                    self.skip_ws();
+                    if self.pos >= self.bytes.len() || self.bytes[self.pos] != b':' {
+                        return Err("expected colon".to_string());
+                    }
+                    self.pos += 1;
+                    let v = self.parse_val()?;
+                    map.insert(k, v);
+                    self.skip_ws();
+                    if self.pos >= self.bytes.len() {
+                        return Err("unterminated object".to_string());
+                    }
+                    if self.bytes[self.pos] == b'}' {
+                        self.pos += 1;
+                        self.depth -= 1;
+                        return Ok(LiveJsonVal::Obj(map));
+                    }
+                    if self.bytes[self.pos] != b',' {
+                        return Err("expected comma in object".to_string());
+                    }
+                    self.pos += 1;
+                }
+            }
+            b'[' => {
+                self.depth += 1;
+                if self.depth > 16 {
+                    return Err("live_rules_json_too_deep".to_string());
+                }
+                self.pos += 1;
+                let mut arr = Vec::new();
+                self.skip_ws();
+                if self.pos < self.bytes.len() && self.bytes[self.pos] == b']' {
+                    self.pos += 1;
+                    self.depth -= 1;
+                    return Ok(LiveJsonVal::Arr(arr));
+                }
+                loop {
+                    arr.push(self.parse_val()?);
+                    self.skip_ws();
+                    if self.pos >= self.bytes.len() {
+                        return Err("unterminated array".to_string());
+                    }
+                    if self.bytes[self.pos] == b']' {
+                        self.pos += 1;
+                        self.depth -= 1;
+                        return Ok(LiveJsonVal::Arr(arr));
+                    }
+                    if self.bytes[self.pos] != b',' {
+                        return Err("expected comma in array".to_string());
+                    }
+                    self.pos += 1;
+                }
+            }
+            b't' if self.bytes[self.pos..].starts_with(b"true") => {
+                self.pos += 4;
+                Ok(LiveJsonVal::Bool)
+            }
+            b'f' if self.bytes[self.pos..].starts_with(b"false") => {
+                self.pos += 5;
+                Ok(LiveJsonVal::Bool)
+            }
+            b'n' if self.bytes[self.pos..].starts_with(b"null") => {
+                self.pos += 4;
+                Ok(LiveJsonVal::Null)
+            }
+            b'-' | b'0'..=b'9' => {
+                let start = self.pos;
+                if self.bytes[self.pos] == b'-' {
+                    self.pos += 1;
+                }
+                while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                    self.pos += 1;
+                }
+                let s = std::str::from_utf8(&self.bytes[start..self.pos])
+                    .map_err(|_| "invalid number".to_string())?;
+                let n = s.parse::<i64>().map_err(|_| "invalid integer".to_string())?;
+                Ok(LiveJsonVal::Int(n))
+            }
+            _ => Err("unexpected json token".to_string()),
+        }
+    }
+}
+
+fn live_str<'a>(map: &'a BTreeMap<String, LiveJsonVal>, key: &str) -> &'a str {
+    match map.get(key) {
+        Some(LiveJsonVal::Str(s)) => s.as_str(),
+        _ => "",
+    }
+}
+
+fn live_int(map: &BTreeMap<String, LiveJsonVal>, key: &str) -> Option<i64> {
+    match map.get(key) {
+        Some(LiveJsonVal::Int(n)) => Some(*n),
+        _ => None,
+    }
+}
+
+/// Fail-closed parser and cryptographic verifier for SC-GUARD-LIVE-V1 JSON payloads.
+pub fn verify_and_parse_live_rules_json(
+    raw: &[u8],
+    trusted_pubkeys_hex: &[String],
+    require_signature: bool,
+) -> Result<(Vec<LiveOverlayRule>, LiveRulesMetadata), String> {
+    if raw.len() > LIVE_GUARD_MAX_BYTES {
+        return Err("live_rules_payload_too_large".to_string());
+    }
+    let text = std::str::from_utf8(raw).map_err(|_| "live_rules_invalid_utf8".to_string())?;
+    let mut parser = LiveJsonParser::new(text);
+    let root_val = parser.parse_val()?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() {
+        return Err("live_rules_trailing_bytes".to_string());
+    }
+    let LiveJsonVal::Obj(doc) = root_val else {
+        return Err("live_rules_root_not_object".to_string());
+    };
+    let schema_v = live_str(&doc, "schema_version");
+    let contract_v = live_str(&doc, "contract_version");
+    let polled_at = live_str(&doc, "polled_at");
+    let poll_gen = live_int(&doc, "poll_generation").ok_or_else(|| "live_rules_bad_counters".to_string())?;
+    let ref_sec = live_int(&doc, "refresh_interval_seconds").ok_or_else(|| "live_rules_bad_counters".to_string())?;
+    let base_cnt = live_int(&doc, "base_rule_count").ok_or_else(|| "live_rules_bad_counters".to_string())?;
+    let claimed_sha = live_str(&doc, "rules_sha256");
+    let sig_alg = match doc.get("signature_alg") {
+        Some(LiveJsonVal::Str(s)) if !s.is_empty() => s.as_str(),
+        None => "unsigned",
+        _ => return Err("live_rules_bad_signature_alg".to_string()),
+    };
+    let sig_hex = live_str(&doc, "signature_hex");
+    let pub_hex = live_str(&doc, "public_key_hex");
+    if schema_v != LIVE_GUARD_SCHEMA_VERSION {
+        return Err("live_rules_bad_schema_version".to_string());
+    }
+    if contract_v.is_empty() || polled_at.is_empty() || has_forbidden_live_chars(contract_v) || has_forbidden_live_chars(polled_at) {
+        return Err("live_rules_bad_header".to_string());
+    }
+    if poll_gen < 0 || ref_sec <= 0 || base_cnt < 0 {
+        return Err("live_rules_bad_counters".to_string());
+    }
+    if claimed_sha.len() != 64 || !claimed_sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return Err("live_rules_bad_sha256".to_string());
+    }
+    if sig_alg != "ed25519" && sig_alg != "unsigned" {
+        return Err("live_rules_bad_signature_alg".to_string());
+    }
+    let Some(LiveJsonVal::Arr(raw_rules)) = doc.get("live_rules") else {
+        return Err("live_rules_missing_array".to_string());
+    };
+    if raw_rules.len() > LIVE_GUARD_MAX_RULES {
+        return Err("live_rules_bad_count".to_string());
+    }
+
+    let mut validated: Vec<LiveOverlayRule> = Vec::with_capacity(raw_rules.len());
+    let mut seen_ids: BTreeSet<String> = BTreeSet::new();
+    for item in raw_rules {
+        let LiveJsonVal::Obj(rm) = item else {
+            return Err("live_rule_not_object".to_string());
+        };
+        let rid = live_str(rm, "id");
+        let cat = live_str(rm, "category");
+        let scope = live_str(rm, "scope");
+        let mkind = live_str(rm, "match_kind");
+        let needle = live_str(rm, "needle");
+        let lvl = live_str(rm, "level");
+        let name = live_str(rm, "name");
+        let msg = live_str(rm, "message");
+        let rem = live_str(rm, "remediation");
+        let short_d = if live_str(rm, "short_description").is_empty() { msg } else { live_str(rm, "short_description") };
+        let src_u = live_str(rm, "source_url");
+        let obs = live_str(rm, "observed_at");
+        let min_tail = live_int(rm, "min_tail").unwrap_or(0);
+        let savings = live_int(rm, "monthly_savings_usd").unwrap_or(0);
+        if !is_valid_live_rule_id(rid) || !seen_ids.insert(rid.to_string()) {
+            return Err("live_rule_bad_id".to_string());
+        }
+        if !matches!(cat, "advisories" | "ai_cost_drift" | "eol_sunsets" | "iac_ci_security" | "secrets_credentials")
+            || !matches!(scope, "manifest" | "dockerfile" | "workflow" | "iac" | "wrangler" | "code" | "env")
+            || !matches!(mkind, "contains_ci" | "contains_ci_no_hash" | "secret_prefix")
+            || !matches!(lvl, "error" | "warning" | "info")
+        {
+            return Err("live_rule_bad_enum".to_string());
+        }
+        if !(0..=64).contains(&min_tail) || !(0..=100_000).contains(&savings) {
+            return Err("live_rule_bad_int".to_string());
+        }
+        if !(4..=160).contains(&needle.len()) || has_forbidden_live_chars(needle) {
+            return Err("live_rule_bad_needle".to_string());
+        }
+        if mkind == "secret_prefix" && min_tail < 8 {
+            return Err("live_rule_weak_secret_tail".to_string());
+        }
+        if scope == "manifest" && mkind != "secret_prefix" && parse_manifest_rule_needle(rid, needle).is_none() {
+            return Err("live_rule_unpinned_manifest".to_string());
+        }
+        for txt_f in [name, msg, rem, obs] {
+            if txt_f.len() > 512 || has_forbidden_live_chars(txt_f) {
+                return Err("live_rule_bad_text".to_string());
+            }
+        }
+        if !src_u.is_empty() && (!src_u.starts_with("https://") || src_u.len() > 256 || has_forbidden_live_chars(src_u) || src_u.chars().any(|c| c.is_whitespace())) {
+            return Err("live_rule_bad_url".to_string());
+        }
+        validated.push(LiveOverlayRule {
+            id: rid.to_string(),
+            category: cat.to_string(),
+            scope: scope.to_string(),
+            match_kind: mkind.to_string(),
+            needle: needle.to_string(),
+            min_tail: min_tail as usize,
+            level: lvl.to_string(),
+            name: name.to_string(),
+            message: msg.to_string(),
+            remediation: rem.to_string(),
+            short_description: short_d.chars().take(512).collect(),
+            monthly_savings_usd: savings,
+            source_url: src_u.to_string(),
+            observed_at: obs.to_string(),
+        });
+    }
+
+    let calc_sha = compute_live_rules_sha256(&validated);
+    if calc_sha != claimed_sha {
+        return Err("live_rules_sha256_mismatch".to_string());
+    }
+
+    let mut trusted_set: BTreeSet<String> = BTreeSet::new();
+    for k in TRUSTED_GUARD_PUBKEYS {
+        if k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit()) {
+            trusted_set.insert(k.to_ascii_lowercase());
+        }
+    }
+    for k in trusted_pubkeys_hex {
+        let kt = k.trim();
+        if kt.len() == 64 && kt.bytes().all(|b| b.is_ascii_hexdigit()) {
+            trusted_set.insert(kt.to_ascii_lowercase());
+        }
+    }
+    let transcript = build_live_rules_transcript(
+        schema_v,
+        contract_v,
+        polled_at,
+        poll_gen as u64,
+        ref_sec as u64,
+        base_cnt as u64,
+        validated.len(),
+        &calc_sha,
+    );
+    let sig_status = if sig_alg == "ed25519" {
+        if sig_hex.len() != 128 || pub_hex.len() != 64 {
+            return Err("live_rules_malformed_signature".to_string());
+        }
+        let pub_vec = hex_to_bytes_strict(pub_hex).ok_or_else(|| "live_rules_malformed_signature".to_string())?;
+        let sig_vec = hex_to_bytes_strict(sig_hex).ok_or_else(|| "live_rules_malformed_signature".to_string())?;
+        if !trusted_set.is_empty() && !trusted_set.contains(&pub_hex.to_ascii_lowercase()) {
+            return Err("live_rules_untrusted_pubkey".to_string());
+        }
+        let mut pub_arr = [0u8; 32];
+        pub_arr.copy_from_slice(&pub_vec);
+        let mut sig_arr = [0u8; 64];
+        sig_arr.copy_from_slice(&sig_vec);
+        if !ed25519_verify(&pub_arr, &transcript, &sig_arr) {
+            return Err("live_rules_invalid_signature".to_string());
+        }
+        if trusted_set.is_empty() { "valid_unpinned_key" } else { "verified_ed25519" }
+    } else {
+        if require_signature || !trusted_set.is_empty() {
+            return Err("live_rules_signature_required".to_string());
+        }
+        "unsigned_tls_only"
+    };
+
+    Ok((
+        validated,
+        LiveRulesMetadata {
+            schema_version: schema_v.to_string(),
+            contract_version: contract_v.to_string(),
+            polled_at: polled_at.to_string(),
+            poll_generation: poll_gen as u64,
+            refresh_interval_seconds: ref_sec as u64,
+            base_rule_count: base_cnt as u64,
+            live_rule_count: seen_ids.len(),
+            rules_sha256: calc_sha,
+            signature_status: sig_status.to_string(),
+        },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn make_temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("sc_rust_guard_{label}_{nanos}"));
-        fs::create_dir_all(&dir).expect("mkdir");
-        dir
+        static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
+        let pid = std::process::id();
+        loop {
+            let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!("sc_rust_guard_{label}_{pid}_{nanos}_{seq}"));
+            match fs::create_dir(&dir) {
+                Ok(()) => return dir,
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => panic!("mkdir failed: {err}"),
+            }
+        }
     }
 
     #[test]
@@ -5084,5 +6835,115 @@ mod tests {
         assert!(!glob_match_iter("*.env", "local.env.bak"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hardens_v124_symlinks_json_fail_closed_delimiters_and_xml_comments() {
+        let dir = make_temp_dir("v124_hardening");
+        fs::create_dir_all(dir.join("data")).unwrap();
+        fs::create_dir_all(dir.join("ci_defs")).unwrap();
+        fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        fs::write(
+            dir.join("data/deps.blob"),
+            "{\"dependencies\":{\"next\":\"14.1.0\"}}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("ci_defs/wf.txt"),
+            "name: ci\njobs:\n  a:\n    runs-on: ubuntu-20.04\n    steps:\n      - run: echo ok\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            let _ = std::os::unix::fs::symlink("data/deps.blob", dir.join("package.json"));
+            let _ = std::os::unix::fs::symlink("../../ci_defs/wf.txt", dir.join(".github/workflows/ci.yml"));
+        }
+        fs::write(
+            dir.join("app.csproj"),
+            "<Project><!-- <PackageReference Include=\"Newtonsoft.Json\" Version=\"1.0.0\" /> --><ItemGroup><PackageReference\n Include=\"next\"\n Version=\"14.1.0\" /></ItemGroup></Project>\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("pnpm-lock.yaml"),
+            "packages:\n    workspace:next@14.1.0:\n      resolution: {}\n",
+        )
+        .unwrap();
+        let findings = scan_repository(&dir).expect("scan v124 symlink targets");
+        assert!(findings.iter().any(|f| f.file_path == "package.json" && f.rule_id == "SC-CVE-001"));
+        assert!(findings.iter().any(|f| f.file_path == ".github/workflows/ci.yml" && f.rule_id == "SC-CI-001"));
+        assert!(findings.iter().any(|f| f.file_path == "app.csproj" && f.rule_id == "SC-CVE-001"));
+        assert!(findings.iter().any(|f| f.file_path == "pnpm-lock.yaml" && f.rule_id == "SC-CVE-001"));
+
+        // #22 fail-closed malformed JSON & TOML unclosed delimiter & surrogate pair
+        assert!(extract_json_deps("package.json", "{bad").is_err());
+        assert!(extract_json_deps("package.json", "{\"a\":\"\\uD800\"}").is_err());
+        assert!(extract_toml_deps("pyproject.toml", "[project]\ndependencies = [\n  \"urllib3==1.26.4\"").is_err());
+        assert!(LineJsonParser::new("{\"a\":01}").parse_root().is_err());
+
+        // #23 lossless JSON escaping of ##[ and ::
+        let esc = json_escape("::stop-commands::##[error]");
+        assert!(!esc.contains("::") && !esc.contains("##["));
+        assert!(esc.contains("\\u003a") && esc.contains("\\u0023"));
+
+        // #24 broken symlink fails closed
+        #[cfg(unix)]
+        {
+            let bad_dir = make_temp_dir("v124_broken_sym");
+            let _ = std::os::unix::fs::symlink("missing_target", bad_dir.join("dangling.py"));
+            assert!(scan_repository(&bad_dir).is_err());
+            let _ = fs::remove_dir_all(&bad_dir);
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multithreaded_scan_is_byte_identical_to_single_thread() {
+        let dir = make_temp_dir("v126_mt_parity");
+        let retired = ["gpt-", "3.5-turbo"].concat();
+        for i in 0..16 {
+            let body = if i % 3 == 0 {
+                format!("M = \"{retired}\"\n")
+            } else {
+                format!("X = {i}\n")
+            };
+            fs::write(dir.join(format!("mod_{i:02}.py")), body).unwrap();
+        }
+        let scannable: Vec<(PathBuf, PathBuf, String)> = (0..16)
+            .map(|i| {
+                let name = format!("mod_{i:02}.py");
+                let p = dir.join(&name);
+                (p.clone(), p, name)
+            })
+            .collect();
+        let mut f1 = scan_candidates_with_workers(&scannable, 1).expect("1-thread scan");
+        let mut f8 = scan_candidates_with_workers(&scannable, 8).expect("8-thread scan");
+        f1.sort_by(|a, b| a.file_path.cmp(&b.file_path).then_with(|| a.line.cmp(&b.line)).then_with(|| a.rule_id.cmp(&b.rule_id)).then_with(|| a.message.cmp(&b.message)));
+        f8.sort_by(|a, b| a.file_path.cmp(&b.file_path).then_with(|| a.line.cmp(&b.line)).then_with(|| a.rule_id.cmp(&b.rule_id)).then_with(|| a.message.cmp(&b.message)));
+        assert_eq!(findings_to_json(&f1), findings_to_json(&f8));
+        assert_eq!(findings_to_sarif(&f1), findings_to_sarif(&f8));
+        assert!(f1.len() >= 6);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rfc8032_ed25519_and_sha256_vectors_match() {
+        let h_empty = bytes_to_hex_lower(&sha256_bytes(b""));
+        assert_eq!(h_empty, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        let p1_v = hex_to_bytes_strict("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a").unwrap();
+        let s1_v = hex_to_bytes_strict("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b").unwrap();
+        let p1: [u8; 32] = p1_v.try_into().unwrap();
+        let s1: [u8; 64] = s1_v.try_into().unwrap();
+        assert!(ed25519_verify(&p1, b"", &s1));
+        assert!(!ed25519_verify(&p1, b"tampered", &s1));
+
+        let p2_v = hex_to_bytes_strict("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c").unwrap();
+        let s2_v = hex_to_bytes_strict("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00").unwrap();
+        let p2: [u8; 32] = p2_v.try_into().unwrap();
+        let s2: [u8; 64] = s2_v.try_into().unwrap();
+        assert!(ed25519_verify(&p2, &[0x72], &s2));
+        let mut s2_bad = s2;
+        s2_bad[0] ^= 0x01;
+        assert!(!ed25519_verify(&p2, &[0x72], &s2_bad));
     }
 }

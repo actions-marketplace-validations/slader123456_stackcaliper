@@ -25,17 +25,19 @@ SECRET_TOKEN = "${GHP_PFX}1234567890abcdef1234567890abcdef1234"
 APP
 
 set +e
-"${BIN}" "${WORK_DIR}" --strict --format json --summary-markdown "${WORK_DIR}/summary.md" > "${WORK_DIR}/report.json"
+GITHUB_OUTPUT="" "${BIN}" "${WORK_DIR}" --strict --format json --summary-markdown "${WORK_DIR}/summary.md" --write-sarif "${WORK_DIR}/report.sarif" > "${WORK_DIR}/report.json"
 RC=$?
 set -e
 test "${RC}" -ne 0
-"${BIN}" "${WORK_DIR}" --format sarif > "${WORK_DIR}/report.sarif" || true
 
 python3 -I -S - "${WORK_DIR}/report.json" "${WORK_DIR}/summary.md" "${WORK_DIR}/report.sarif" <<'PY'
 import json, sys
-rep = json.load(open(sys.argv[1], encoding="utf-8"))
-md = open(sys.argv[2], encoding="utf-8").read()
-sarif = json.load(open(sys.argv[3], encoding="utf-8"))
+with open(sys.argv[1], encoding="utf-8") as f1:
+    rep = json.load(f1)
+with open(sys.argv[2], encoding="utf-8") as f2:
+    md = f2.read()
+with open(sys.argv[3], encoding="utf-8") as f3:
+    sarif = json.load(f3)
 assert rep.get("count", 0) >= 3, f"Expected >= 3 findings, got {rep}"
 assert rep.get("risk_score", 0) > 0, f"Expected positive risk score, got {rep}"
 assert "Risk Score" in md and "### Category Breakdown" in md and "### Findings & Per-Finding Points" in md, "Summary markdown incomplete"

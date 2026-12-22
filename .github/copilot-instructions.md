@@ -12,10 +12,10 @@ This repository publishes the MIT-licensed GitHub Action (`action.yml`), standal
 - Validate `sarif-file` and `--summary-markdown` against control characters, `..` traversal, absolute paths, and symlink components/targets before writing with `O_NOFOLLOW`.
 - Strip CR/LF/NUL on every value written to `GITHUB_OUTPUT`, escape terminal control chars, escape GitHub Actions workflow commands (`%`, `%0D`, `%0A`, `%3A`, `%2C`), and RFC 3986 percent-encode SARIF 2.1.0 `artifactLocation.uri`.
 - Keep directory walking iterative with symlink skipping and bounded nesting depth (`64`), fail closed on I/O errors (exit `2`), decode non-UTF-8 files lossily instead of skipping, parse YAML quotes/block scalars cleanly, scan `.env*` and `.dev.vars*` for credentials, and fail closed when `.git/index` is missing or unreadable (supporting monorepo subdirectories and `.git` worktree files).
-- Preserve all CLI flags (`--format text|json|sarif`, `--strict`, `--summary-markdown <path>`, `--version`), exit codes (`0` clean/non-strict, `1` findings with `--strict`, `2` usage/IO error), `0-100` `risk_score`, uncapped `raw_score`, `risk_grade` (`A..F`), `remediation_sla`, category breakdown, and all 7 `action.yml` outputs (`description` under 125 chars, Node-24 compatible action pins).
+- Preserve all CLI flags (`--format text|json|sarif`, `--strict`, `--summary-markdown <path>`, `--version`), exit codes (`0` clean/non-strict, `1` findings with `--strict`, `2` usage/IO error), `0-100` `risk_score`, uncapped `raw_score`, `risk_grade` (`A..F`), `remediation_sla`, category breakdown, and all 9 `action.yml` outputs (`description` under 125 chars, Node-24 compatible action pins).
 
 ## OpenAPI, Examples & Documentation Parity
-- All protected REST endpoints and 5 MCP `tools/call` tools require `Authorization: Bearer sc_live_...` HTTP headers (never query-string `?api_key=` / `?token=`).
+- All protected REST endpoints and 16 MCP `tools/call` tools (plus protected `resources/read` and `prompts/get`) require `Authorization: Bearer sc_live_...` HTTP headers (never query-string `?api_key=` / `?token=`).
 - Default display currency is `CAD` across 6 ISO 4217 currencies (`CAD`, `USD`, `EUR`, `GBP`, `AUD`, `JPY`) and 12 `?lang=` locales (`en`, `fr`, `es`, `de`, `pt`, `it`, `nl`, `ja`, `ko`, `zh`, `hi`, `ar` RTL).
 - Keep counts and snippets synchronized across `README.md`, `openapi.json`, and the 12-guide GitHub Wiki.
 - Keep `examples/action_test_full_spectrum_triggers.sh` secret-pattern prefixes split so static self-scans pass cleanly with zero findings.

@@ -16,7 +16,8 @@ curl -s "${AUTH_HDR[@]}" "${BASE_URL}/api/v1/benchmarks/recommend?task=coding&in
 echo "3) Filter actively exploited NetScaler advisories in French"
 curl -s "${AUTH_HDR[@]}" "${BASE_URL}/api/v1/advisories?q=netscaler&only_kev=true&severity=critical&lang=fr" | python3 -I -m json.tool
 
-echo "4) MCP tools/list check"
+echo "4) MCP tools/list & /.well-known/mcp.json discovery check"
+curl -s "${BASE_URL}/.well-known/mcp.json" | python3 -I -m json.tool
 curl -s "${AUTH_HDR[@]}" -X POST "${BASE_URL}/mcp" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python3 -I -m json.tool

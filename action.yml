@@ -22,6 +22,14 @@ inputs:
     description: "Exit non-zero if any findings are detected"
     required: false
     default: "true"
+  live-sync:
+    description: "Pull verified 15m live delta rules before scanning (zero repo data uploaded)"
+    required: false
+    default: "true"
+  require-live-sync:
+    description: "Fail closed if live rules cannot be fetched from the live endpoint"
+    required: false
+    default: "false"
 
 outputs:
   findings-count:
@@ -45,6 +53,12 @@ outputs:
   sarif-file:
     description: "Written SARIF output file path when requested"
     value: ${{ steps.scan.outputs.sarif_file }}
+  live-sync-status:
+    description: "Status of 15m live rule sync (verified_ed25519, unsigned_tls_only, fallback_404, offline_fallback, disabled)"
+    value: ${{ steps.scan.outputs.live_sync_status }}
+  live-rules-loaded:
+    description: "Count of verified SC-LIVE-* delta rules merged during this scan"
+    value: ${{ steps.scan.outputs.live_rules_loaded }}
 
 runs:
   using: "composite"
@@ -58,6 +72,8 @@ runs:
         INPUT_OUTPUT_FORMAT: ${{ inputs.output-format }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        INPUT_LIVE_SYNC: ${{ inputs.live-sync }}
+        INPUT_REQUIRE_LIVE_SYNC: ${{ inputs.require-live-sync }}
       run: |
         set -euo pipefail
         WORKSPACE_DIR="$(pwd -P)"
@@ -102,7 +118,29 @@ runs:
               ;;
           esac
         done
-        export PATH="${HOME}/.cargo/bin:/usr/share/rust/.cargo/bin:/usr/local/cargo/bin${_SAFE_PATH:+:${_SAFE_PATH}}:/usr/local/bin:/usr/bin:/bin"
+        _HOME_CARGO=""
+        if [ -n "${HOME:-}" ] && [ -d "${HOME}/.cargo/bin" ] && [ ! -L "${HOME}/.cargo" ] && [ ! -L "${HOME}/.cargo/bin" ]; then
+          _HC_CANON="$(cd "${HOME}/.cargo/bin" && pwd -P)"
+          case "${_HC_CANON}" in
+            "${WORKSPACE_DIR}"|"${WORKSPACE_DIR}"/*|/tmp|/tmp/*|/var/tmp|/var/tmp/*) ;;
+            *) _HOME_CARGO="${_HC_CANON}:" ;;
+          esac
+        fi
+        export PATH="${_HOME_CARGO}/usr/share/rust/.cargo/bin:/usr/local/cargo/bin${_SAFE_PATH:+:${_SAFE_PATH}}:/usr/local/bin:/usr/bin:/bin"
+        if [ -n "${pythonLocation:-}" ]; then
+          case "${pythonLocation}" in
+            *:*) ;;
+            /*)
+              if [ ! -L "${pythonLocation}" ] && [ -d "${pythonLocation}/lib" ] && [ ! -L "${pythonLocation}/lib" ]; then
+                _PL_CANON="$(cd "${pythonLocation}/lib" && pwd -P)"
+                case "${_PL_CANON}" in
+                  "${WORKSPACE_DIR}"|"${WORKSPACE_DIR}"/*|/tmp|/tmp/*|/var/tmp|/var/tmp/*) ;;
+                  *) export LD_LIBRARY_PATH="${_PL_CANON}" ;;
+                esac
+              fi
+              ;;
+          esac
+        fi
         case "${INPUT_OUTPUT_FORMAT}" in
           text|json|sarif) ;;
           *)
@@ -110,15 +148,41 @@ runs:
             exit 2
             ;;
         esac
+        case "${INPUT_FAIL_ON_FINDINGS}" in
+          true|false) ;;
+          *)
+            echo "::error::Invalid fail-on-findings. Expected true or false."
+            exit 2
+            ;;
+        esac
+        case "${INPUT_LIVE_SYNC}" in
+          true|false) ;;
+          *)
+            echo "::error::Invalid live-sync. Expected true or false."
+            exit 2
+            ;;
+        esac
+        case "${INPUT_REQUIRE_LIVE_SYNC}" in
+          true|false) ;;
+          *)
+            echo "::error::Invalid require-live-sync. Expected true or false."
+            exit 2
+            ;;
+        esac
+        if [ "${INPUT_LIVE_SYNC}" = "false" ] && [ "${INPUT_REQUIRE_LIVE_SYNC}" = "true" ]; then
+          echo "::error::require-live-sync cannot be true when live-sync is false."
+          exit 2
+        fi
         if ! command -v cargo >/dev/null 2>&1; then
           echo "::error::Rust cargo toolchain not found in PATH. Use a runner with Rust preinstalled or install a verified Rust toolchain prior to this step."
           exit 2
         fi
-        BUILD_TMP="$(mktemp -d "${RUNNER_TEMP:-/tmp}/sc-guard-build.XXXXXXXX")"
-        SUMMARY_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/sc-summary.XXXXXXXX")"
-        SARIF_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/sc-sarif.XXXXXXXX")"
-        JSON_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/sc-json.XXXXXXXX")"
-        TARGET_OUT_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/sc-target.XXXXXXXX")"
+        _TMP_BASE="$(cd "${RUNNER_TEMP:-/tmp}" && pwd -P)"
+        BUILD_TMP="$(mktemp -d "${_TMP_BASE}/sc-guard-build.XXXXXXXX")"
+        SUMMARY_TMP="$(mktemp "${_TMP_BASE}/sc-summary.XXXXXXXX")"
+        SARIF_TMP="$(mktemp "${_TMP_BASE}/sc-sarif.XXXXXXXX")"
+        JSON_TMP="$(mktemp "${_TMP_BASE}/sc-json.XXXXXXXX")"
+        TARGET_OUT_TMP="$(mktemp "${_TMP_BASE}/sc-target.XXXXXXXX")"
         trap 'rm -rf "${BUILD_TMP}" "${SUMMARY_TMP}" "${SARIF_TMP}" "${JSON_TMP}" "${TARGET_OUT_TMP}"' EXIT
         cd "${BUILD_TMP}"
         python3 -I -S - "${WORKSPACE_DIR}" "${INPUT_TARGET_PATH:-.}" "${INPUT_SARIF_FILE}" "${TARGET_OUT_TMP}" "${BUILD_TMP}" <<'PY'
@@ -135,7 +199,7 @@ runs:
             if anc == ws or anc.is_relative_to(ws):
                 print("::error::Refusing to build inside workspace directory.")
                 sys.exit(2)
-            if str(anc) in {"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"}:
+            if anc == build_tmp.parent or str(anc) in {"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"}:
                 for marker in (".cargo", "rust-toolchain", "rust-toolchain.toml"):
                     if (anc / marker).exists() or os.path.islink(anc / marker):
                         print("::error::Refusing to build with untrusted toolchain config in temporary directory.")
@@ -148,6 +212,28 @@ runs:
         if os.path.islink(cand):
             print("::error::Refusing to scan top-level symbolic link target.")
             sys.exit(2)
+        if not t_path.is_absolute():
+            cur_u = ws
+            for comp in t_path.parts:
+                if comp == "..":
+                    print("::error::Parent traversal forbidden in target-path.")
+                    sys.exit(2)
+                if comp in ("", "."):
+                    continue
+                cur_u = cur_u / comp
+                if os.path.islink(cur_u):
+                    print("::error::Refusing to scan target-path traversing symbolic link.")
+                    sys.exit(2)
+        else:
+            cur_u = pathlib.Path(t_path.anchor) if t_path.anchor else pathlib.Path("/")
+            for comp in t_path.parts[1:]:
+                if comp == "..":
+                    print("::error::Parent traversal forbidden in target-path.")
+                    sys.exit(2)
+                cur_u = cur_u / comp
+                if os.path.islink(cur_u):
+                    print("::error::Refusing to scan target-path traversing symbolic link.")
+                    sys.exit(2)
         resolved_t = cand.resolve()
         if not resolved_t.is_relative_to(ws):
             print("::error::Refusing to scan target-path outside workspace.")
@@ -179,9 +265,97 @@ runs:
             fh.write(str(resolved_t))
         PY
         TARGET_ABS="$(cat "${TARGET_OUT_TMP}")"
-        EXTRA_FLAGS=()
+        CMD_ARGS=(--format "${INPUT_OUTPUT_FORMAT}")
         if [ "${INPUT_FAIL_ON_FINDINGS}" = "true" ]; then
-          EXTRA_FLAGS+=(--strict)
+          CMD_ARGS+=(--strict)
+        fi
+        LIVE_RULES_FILE="${BUILD_TMP}/live-rules.json"
+        LIVE_SYNC_STATUS="disabled"
+        if [ "${INPUT_LIVE_SYNC}" = "true" ]; then
+          set +e
+          LIVE_SYNC_STATUS="$(python3 -I -S - "${LIVE_RULES_FILE}" <<'PY'
+        import os, stat, sys, urllib.error, urllib.parse, urllib.request
+        dest = sys.argv[1]
+        url = os.environ.get("STACKCALIPER_LIVE_RULES_URL", "").strip() or "https://stackcaliper.ca/api/v1/guard/live-rules"
+        u = urllib.parse.urlsplit(url)
+        host = (u.hostname or "").lower()
+        ok_prod = (u.scheme == "https" and host == "stackcaliper.ca" and u.port in (None, 443))
+        ok_loop = (u.scheme == "http" and host == "127.0.0.1" and u.port is not None)
+        if u.username or u.password or u.query or u.fragment or u.path != "/api/v1/guard/live-rules" or not (ok_prod or ok_loop):
+            sys.stderr.write("[ERROR] Disallowed live rules URL.\n")
+            sys.exit(2)
+        class _NoRedir(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+        opener = urllib.request.build_opener(_NoRedir)
+        req = urllib.request.Request(url, headers={"User-Agent": "StackCaliperAction/1.29.3", "Accept": "application/json"}, method="GET")
+        data = None
+        try:
+            with opener.open(req, timeout=3.0) as resp:
+                st = int(getattr(resp, "status", 200))
+                if st == 404:
+                    print("fallback_404")
+                    sys.exit(0)
+                if st != 200:
+                    print(f"offline_http_{st}")
+                    sys.exit(0)
+                data = resp.read(2 * 1024 * 1024 + 1)
+        except urllib.error.HTTPError as exc:
+            code = int(exc.code)
+            exc.close()
+            print("fallback_404" if code == 404 else f"offline_http_{code}")
+            sys.exit(0)
+        except Exception:
+            print("offline_fallback")
+            sys.exit(0)
+        if len(data) > 2 * 1024 * 1024:
+            sys.stderr.write("[ERROR] Live rules payload exceeded 2 MiB limit.\n")
+            sys.exit(2)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(dest, flags, 0o600)
+        try:
+            fst = os.fstat(fd)
+            if not stat.S_ISREG(fst.st_mode):
+                sys.exit(2)
+            with os.fdopen(fd, "wb", closefd=False) as fh:
+                fh.write(data)
+        finally:
+            os.close(fd)
+        print("fetched_loopback" if ok_loop else "fetched")
+        PY
+          )"
+          FETCH_RC=$?
+          set -e
+          if [ "${FETCH_RC}" -ne 0 ]; then
+            echo "::error::Live rules fetch failed integrity check (exit ${FETCH_RC})."
+            exit 2
+          fi
+          if { [ "${LIVE_SYNC_STATUS}" = "fetched" ] || [ "${LIVE_SYNC_STATUS}" = "fetched_loopback" ]; } && [ -f "${LIVE_RULES_FILE}" ]; then
+            CMD_ARGS+=(--live-rules-file "${LIVE_RULES_FILE}")
+            if [ "${LIVE_SYNC_STATUS}" = "fetched_loopback" ] && [ -n "${STACKCALIPER_LIVE_TEST_PUBKEY:-}" ]; then
+              case "${STACKCALIPER_LIVE_TEST_PUBKEY}" in
+                *[!0-9a-fA-F]*|"")
+                  echo "::error::Invalid loopback test pubkey."
+                  exit 2
+                  ;;
+              esac
+              if [ "${#STACKCALIPER_LIVE_TEST_PUBKEY}" -ne 64 ]; then
+                echo "::error::Loopback test pubkey must be 64 hex chars."
+                exit 2
+              fi
+              CMD_ARGS+=(--trusted-pubkey "${STACKCALIPER_LIVE_TEST_PUBKEY}")
+            fi
+            LIVE_SYNC_STATUS="fetched"
+          else
+            printf '[WARN] Live rule sync unavailable (%s); continuing with built-in/compiled rules.\n' "${LIVE_SYNC_STATUS}" >&2
+            if [ "${INPUT_REQUIRE_LIVE_SYNC}" = "true" ]; then
+              echo "::error::require-live-sync is true but live rules could not be fetched (${LIVE_SYNC_STATUS})."
+              exit 2
+            fi
+            CMD_ARGS+=(--live-sync-status "${LIVE_SYNC_STATUS}")
+          fi
+        else
+          CMD_ARGS+=(--live-sync-status "disabled")
         fi
         mkdir -p "${BUILD_TMP}/src" "${BUILD_TMP}/cargo-home"
         cp "${ACTION_DIR}/rust-guard/Cargo.toml" "${BUILD_TMP}/Cargo.toml"
@@ -189,35 +363,70 @@ runs:
         cp "${ACTION_DIR}/rust-guard/src/main.rs" "${BUILD_TMP}/src/main.rs"
         cp "${ACTION_DIR}/rust-guard/src/lib.rs" "${BUILD_TMP}/src/lib.rs"
         cp "${ACTION_DIR}/rust-guard/src/generated_rules.rs" "${BUILD_TMP}/src/generated_rules.rs"
-        CARGO_HOME="${BUILD_TMP}/cargo-home" cargo build --release --locked --offline --config net.offline=true --target-dir "${BUILD_TMP}/target" --quiet
+        if [ -x /usr/local/bin/clang-mold ] && [ ! -L /usr/local/bin/clang-mold ] && [ "$(stat -c '%u' /usr/local/bin/clang-mold 2>/dev/null || echo 1)" = "0" ]; then
+          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/local/bin/clang-mold
+        fi
+        _JOBS="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+        if ! [ "${_JOBS}" -ge 1 ] 2>/dev/null; then
+          _JOBS=4
+        elif [ "${_JOBS}" -gt 24 ]; then
+          _JOBS=24
+        fi
+        CARGO_HOME="${BUILD_TMP}/cargo-home" cargo build --release --locked --offline --config net.offline=true --jobs "${_JOBS}" --target-dir "${BUILD_TMP}/target" --quiet
         BIN="${BUILD_TMP}/target/release/stackcaliper-guard"
         printf '\033[1;36m==> StackCaliper PR Cost, CVE & EOL Guard (Risk Score + Annotations)\033[0m\n'
+        SINGLE_ARGS=("${CMD_ARGS[@]}" --jobs "${_JOBS}" --summary-markdown "${SUMMARY_TMP}" --write-json "${JSON_TMP}")
+        if [ -n "${INPUT_SARIF_FILE}" ]; then
+          SINGLE_ARGS+=(--write-sarif "${SARIF_TMP}")
+        fi
         set +e
-        GITHUB_OUTPUT="" "${BIN}" --format "${INPUT_OUTPUT_FORMAT}" --summary-markdown "${SUMMARY_TMP}" "${EXTRA_FLAGS[@]}" -- "${TARGET_ABS}"
+        GITHUB_OUTPUT="" "${BIN}" "${SINGLE_ARGS[@]}" -- "${TARGET_ABS}"
         RC=$?
         set -e
-        if [ "${RC}" -eq 0 ] || [ "${RC}" -eq 1 ]; then
-          if [ -n "${INPUT_SARIF_FILE}" ]; then
-            GITHUB_OUTPUT="" "${BIN}" --format sarif -- "${TARGET_ABS}" > "${SARIF_TMP}" || true
-          fi
-          GITHUB_OUTPUT="" "${BIN}" --format json -- "${TARGET_ABS}" > "${JSON_TMP}" || true
-        fi
-        python3 -I -S - "${WORKSPACE_DIR}" "${JSON_TMP}" "${GITHUB_OUTPUT:-}" "${INPUT_SARIF_FILE}" "${SARIF_TMP}" "${RC}" "${GITHUB_STEP_SUMMARY:-}" "${SUMMARY_TMP}" <<'PY'
+        python3 -I -S - "${WORKSPACE_DIR}" "${JSON_TMP}" "${GITHUB_OUTPUT:-}" "${INPUT_SARIF_FILE}" "${SARIF_TMP}" "${RC}" "${GITHUB_STEP_SUMMARY:-}" "${SUMMARY_TMP}" "${LIVE_SYNC_STATUS}" "${LIVE_RULES_FILE}" <<'PY'
         import json, os, pathlib, stat, sys
         def _clean(val):
             return str(val).replace("\r", "").replace("\n", "").replace("\x00", "")
         def _safe_append_file(path_str, payload_bytes):
-            if not path_str or any(c in path_str for c in ("\r", "\n", "\x00")):
+            if not path_str:
                 return
+            _bidi = frozenset({0x200E, 0x200F, 0x061C, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069})
+            if any(ord(c) < 32 or (127 <= ord(c) <= 159) or ord(c) in (0x2028, 0x2029) or ord(c) in _bidi for c in path_str):
+                print("::error::Invalid control or bidi character in output target.")
+                sys.exit(2)
+            p_obj = pathlib.Path(path_str)
+            if ".." in p_obj.parts:
+                print("::error::Parent traversal forbidden in output target.")
+                sys.exit(2)
+            cur_p = pathlib.Path(p_obj.anchor) if p_obj.anchor else pathlib.Path(".")
+            for comp in (p_obj.parts[1:] if p_obj.anchor else p_obj.parts)[:-1]:
+                if comp in ("", "."):
+                    continue
+                cur_p = cur_p / comp
+                if os.path.islink(cur_p):
+                    print("::error::Refusing to append through symbolic link ancestor.")
+                    sys.exit(2)
             if os.path.islink(path_str):
                 print("::error::Refusing to append through symbolic link.")
                 sys.exit(2)
-            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+            try:
+                pre_st = os.lstat(path_str)
+            except FileNotFoundError:
+                pre_st = None
+            if pre_st is not None and (not stat.S_ISREG(pre_st.st_mode) or pre_st.st_nlink > 1):
+                print("::error::Refusing to append to non-regular or hardlinked target.")
+                sys.exit(2)
+            flags = os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+            if pre_st is None:
+                flags |= os.O_CREAT | os.O_EXCL
             fd = os.open(path_str, flags, 0o644)
             try:
                 st = os.fstat(fd)
                 if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
                     print("::error::Refusing to append to non-regular or hardlinked target.")
+                    sys.exit(2)
+                if pre_st is not None and (st.st_dev, st.st_ino) != (pre_st.st_dev, pre_st.st_ino):
+                    print("::error::Concurrent file replacement detected on output target.")
                     sys.exit(2)
                 with os.fdopen(fd, "ab", closefd=False) as afh:
                     afh.write(payload_bytes)
@@ -229,8 +438,24 @@ runs:
         rc_val = int(sys.argv[6])
         sum_path = sys.argv[7]
         sum_tmp = sys.argv[8]
+        live_st_arg = sys.argv[9] if len(sys.argv) > 9 else "disabled"
+        live_file_arg = sys.argv[10] if len(sys.argv) > 10 else ""
+        live_cnt_val = 0
+        if rc_val in (0, 1) and live_st_arg == "fetched" and live_file_arg and os.path.isfile(live_file_arg):
+            try:
+                with open(live_file_arg, encoding="utf-8") as lfh:
+                    ldoc = json.load(lfh)
+                if not isinstance(ldoc, dict):
+                    raise ValueError("live rules document must be a JSON object")
+                live_cnt_val = len(ldoc.get("live_rules") or [])
+                live_st_arg = "verified_ed25519" if ldoc.get("signature_alg") == "ed25519" else "unsigned_tls_only"
+            except Exception:
+                live_st_arg = "invalid"
         written_sarif = ""
-        if sarif_rel and rc_val in (0, 1) and os.path.getsize(sarif_tmp) > 0:
+        if sarif_rel and rc_val in (0, 1):
+            if os.path.getsize(sarif_tmp) <= 0:
+                print("::error::Requested SARIF output file was empty.")
+                sys.exit(2)
             parts = pathlib.PurePosixPath(sarif_rel).parts
             cur = ws
             for comp in parts[:-1]:
@@ -240,6 +465,9 @@ runs:
                     sys.exit(2)
                 if not cur.exists():
                     cur.mkdir(mode=0o755)
+                elif not cur.is_dir():
+                    print("::error::Non-directory ancestor in sarif-file path.")
+                    sys.exit(2)
                 if not cur.resolve().is_relative_to(ws):
                     print("::error::SARIF parent directory escapes workspace.")
                     sys.exit(2)
@@ -247,13 +475,25 @@ runs:
             if os.path.islink(target):
                 print("::error::Refusing to overwrite symbolic link.")
                 sys.exit(2)
+            try:
+                pre_st = os.lstat(str(target))
+            except FileNotFoundError:
+                pre_st = None
+            if pre_st is not None and (not stat.S_ISREG(pre_st.st_mode) or pre_st.st_nlink > 1):
+                print("::error::Refusing to write non-regular or hardlinked sarif-file target.")
+                sys.exit(2)
             data_bytes = pathlib.Path(sarif_tmp).read_bytes()
-            flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+            flags = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+            if pre_st is None:
+                flags |= os.O_CREAT | os.O_EXCL
             fd = os.open(str(target), flags, 0o644)
             try:
                 st = os.fstat(fd)
                 if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
                     print("::error::Refusing to write non-regular or hardlinked sarif-file target.")
+                    sys.exit(2)
+                if pre_st is not None and (st.st_dev, st.st_ino) != (pre_st.st_dev, pre_st.st_ino):
+                    print("::error::Concurrent file replacement detected on sarif-file target.")
                     sys.exit(2)
                 os.ftruncate(fd, 0)
                 os.lseek(fd, 0, os.SEEK_SET)
@@ -282,6 +522,8 @@ runs:
                     f"remediation_sla=Scan failed (exit {rc_val})\n"
                     "active_rules_checked=0\n"
                     "sarif_file=\n"
+                    "live_sync_status=error\n"
+                    "live_rules_loaded=0\n"
                 )
             else:
                 payload = (
@@ -292,9 +534,14 @@ runs:
                     f"remediation_sla={_clean(data.get('remediation_sla', 'Clean (0 findings)'))}\n"
                     f"active_rules_checked={_clean(data.get('active_rules_checked', 10))}\n"
                     f"sarif_file={_clean(written_sarif)}\n"
+                    f"live_sync_status={_clean(live_st_arg)}\n"
+                    f"live_rules_loaded={_clean(live_cnt_val)}\n"
                 )
             _safe_append_file(out_path, payload.encode("utf-8"))
         if sum_path and os.path.isfile(sum_tmp) and os.path.getsize(sum_tmp) > 0:
             _safe_append_file(sum_path, pathlib.Path(sum_tmp).read_bytes())
+        if rc_val in (0, 1) and not data:
+            print("::error::Guard produced empty or unparseable JSON report.")
+            sys.exit(2)
         PY
         exit "${RC}"

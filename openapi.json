@@ -6,16 +6,32 @@
         "description": "Pass Authorization: Bearer sc_live_... minted in /account/.",
         "scheme": "bearer",
         "type": "http"
+      },
+      "SessionCookieAuth": {
+        "description": "1-hour HttpOnly SameSite=Strict browser session cookie.",
+        "in": "cookie",
+        "name": "sc_session",
+        "type": "apiKey"
       }
     }
   },
   "info": {
-    "description": "Priority-ordered AI coding/writing/reasoning benchmarks, pricing diffs, NVD/CISA CVEs, runtime EOL dates, live ISO currency conversion (CAD default), 12-language localization, Remote MCP tools, Shared Team Workspaces, multi-key vaults, filtered alert webhooks, universal attribute queries, and 1812 A3 SVG & JSON technical charts.",
+    "description": "Priority-ordered AI coding/writing/reasoning benchmarks, pricing diffs, NVD/CISA CVEs, runtime EOL dates, live ISO currency conversion (CAD default), 12-language localization, Remote MCP tools, Shared Team Workspaces, multi-key vaults, dual-tier Atom/RSS feeds, filtered alert webhooks, universal attribute queries, and 1812 A3 SVG & JSON technical charts.",
     "title": "StackCaliper AI Benchmarks, Pricing Diff, CVE & Vector Plate API",
-    "version": "1.23.0"
+    "version": "1.29.3"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/.well-known/mcp.json": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "MCP discovery JSON"
+          }
+        },
+        "summary": "Remote MCP server discovery manifest"
+      }
+    },
     "/api/v1/account/2fa/disable": {
       "post": {
         "responses": {
@@ -76,6 +92,19 @@
         "summary": "Submit Custom / Enterprise plan requirements"
       }
     },
+    "/api/v1/account/feed-token/rotate": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Rotated private feed token"
+          },
+          "403": {
+            "description": "Standard+ plan required"
+          }
+        },
+        "summary": "Mint or rotate private sc_feed_* RSS/Atom token (Standard+ tiers; revokes previous URL immediately)"
+      }
+    },
     "/api/v1/account/keys/create": {
       "post": {
         "responses": {
@@ -113,7 +142,7 @@
             "description": "Account profile"
           }
         },
-        "summary": "Inspect signed-in user tier, multi-key vault, and alert filters"
+        "summary": "Inspect signed-in user tier, multi-key vault, private feed URL, and alert filters"
       }
     },
     "/api/v1/account/password": {
@@ -214,6 +243,19 @@
           }
         },
         "summary": "Remove teammate or revoke pending invite immediately"
+      }
+    },
+    "/api/v1/account/upgrade-request": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Upgrade request recorded"
+          },
+          "400": {
+            "description": "Invalid tier"
+          }
+        },
+        "summary": "Request a bundle upgrade (standard, pro, enterprise, or custom)"
       }
     },
     "/api/v1/advisories": {
@@ -481,6 +523,26 @@
         "summary": "Sign in to account portal"
       }
     },
+    "/api/v1/auth/logout": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Signed out"
+          }
+        },
+        "summary": "Sign out active session and clear authentication cookies"
+      }
+    },
+    "/api/v1/auth/magic-link": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Generic OK"
+          }
+        },
+        "summary": "Anti-enumeration single-use email sign-in link dispatch"
+      }
+    },
     "/api/v1/auth/register": {
       "post": {
         "responses": {
@@ -512,6 +574,19 @@
           }
         },
         "summary": "Verify Bearer sc_live_* API key or active session and inspect tier, RPM limits, and unlocked capabilities"
+      }
+    },
+    "/api/v1/auth/verify-magic": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Authenticated"
+          },
+          "400": {
+            "description": "Invalid or expired token"
+          }
+        },
+        "summary": "Exchange single-use magic link token (plus TOTP if enabled) for a 1-hour session"
       }
     },
     "/api/v1/badges/{badge}.svg": {
@@ -1114,6 +1189,270 @@
           }
         ],
         "summary": "Priority-ordered pricing, benchmark, EOL, and CVE diffs (Bearer sc_live_* required; Sandbox capped to 15 preview rows)"
+      }
+    },
+    "/api/v1/feed.xml": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Atom XML"
+          },
+          "304": {
+            "description": "Not Modified"
+          }
+        },
+        "summary": "Public preview Atom 1.0 feed alias (15 stratified rows, ?currency= and ?lang=)"
+      }
+    },
+    "/api/v1/feed/live.xml": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "vertical",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "provider",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "schema": {
+              "enum": [
+                "critical",
+                "high",
+                "medium",
+                "low",
+                "info"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unit",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ecosystem",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "only_kev",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "field",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Match any catalog or nested attribute dynamically",
+            "in": "query",
+            "name": "attr.<key>",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_score",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_coding",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_writing",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_reasoning",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_value",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_cvss",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_epss",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_context",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_price",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_output_price",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "currency",
+            "schema": {
+              "default": "CAD",
+              "enum": [
+                "USD",
+                "CAD",
+                "EUR",
+                "GBP",
+                "AUD",
+                "JPY"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lang",
+            "schema": {
+              "default": "en",
+              "enum": [
+                "en",
+                "fr",
+                "es",
+                "de",
+                "pt",
+                "it",
+                "nl",
+                "ja",
+                "ko",
+                "zh",
+                "hi",
+                "ar"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full subscriber Atom XML"
+          },
+          "401": {
+            "description": "API key required"
+          },
+          "403": {
+            "description": "Standard+ plan required"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookieAuth": []
+          }
+        ],
+        "summary": "Standard+ subscriber full live Atom 1.0 feed with filters and clickable remediation links (Bearer sc_live_* or session required)"
       }
     },
     "/api/v1/foundry/render": {
@@ -3035,6 +3374,76 @@
         "summary": "Render A3 SVG technical plates or live JSON workflow payloads (Bearer sc_live_* required; Sandbox includes 8 samples, all 1812 presets / 3624 SVGs require Pro, Enterprise, or Custom API credentials)"
       }
     },
+    "/api/v1/guard/live-rules": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "only_live",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "level",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Live additive rule set and integrity digest"
+          },
+          "304": {
+            "description": "Not Modified"
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          }
+        },
+        "summary": "15-minute live delta rules feed for PR Guard & CI scanners (zero repository upload, integrity-hashed, ETag/304 conditional sync)"
+      }
+    },
+    "/api/v1/guard/scan": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Risk Score, Grade, SLA, category breakdown, and findings"
+          },
+          "400": {
+            "description": "Invalid request or rejected raw credentials"
+          },
+          "401": {
+            "description": "API key or session required"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookieAuth": []
+          }
+        ],
+        "summary": "Scan a single relative manifest, container file, CI workflow, or code snippet against the same active 15m rule catalog used by PR Guard (Bearer sc_live_* or session required)"
+      }
+    },
     "/api/v1/health": {
       "get": {
         "responses": {
@@ -3122,9 +3531,293 @@
         "responses": {
           "200": {
             "description": "Atom XML"
+          },
+          "304": {
+            "description": "Not Modified"
           }
         },
-        "summary": "Atom 1.0 RSS subscription feed"
+        "summary": "Public preview Atom 1.0 feed (15 stratified rows, HTML summary table, ?currency= and ?lang=)"
+      }
+    },
+    "/feed/s/{feed_token}.xml": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feed_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "vertical",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "provider",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "schema": {
+              "enum": [
+                "critical",
+                "high",
+                "medium",
+                "low",
+                "info"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unit",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ecosystem",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "only_kev",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "field",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Match any catalog or nested attribute dynamically",
+            "in": "query",
+            "name": "attr.<key>",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_score",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_coding",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_writing",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_reasoning",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_value",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_cvss",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_epss",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_context",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_price",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_output_price",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "currency",
+            "schema": {
+              "default": "CAD",
+              "enum": [
+                "USD",
+                "CAD",
+                "EUR",
+                "GBP",
+                "AUD",
+                "JPY"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lang",
+            "schema": {
+              "default": "en",
+              "enum": [
+                "en",
+                "fr",
+                "es",
+                "de",
+                "pt",
+                "it",
+                "nl",
+                "ja",
+                "ko",
+                "zh",
+                "hi",
+                "ar"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full subscriber Atom XML"
+          },
+          "401": {
+            "description": "Invalid or rotated feed token"
+          },
+          "403": {
+            "description": "Standard+ plan required"
+          }
+        },
+        "summary": "Rotatable private feed-reader Atom 1.0 URL (Standard+ subscribers; sc_feed_* token in path, no-store, noindex)"
+      }
+    },
+    "/foundry/samples/{sample}.svg": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Sample SVG plate"
+          }
+        },
+        "summary": "8 free sample A3 SVG vector plates with optional ?currency= and ?lang="
+      }
+    },
+    "/llms-full.txt": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Plain text full guide"
+          }
+        },
+        "summary": "Extended machine-readable API and plan summary"
+      }
+    },
+    "/llms.txt": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Plain text summary"
+          }
+        },
+        "summary": "Concise machine-readable service overview"
       }
     },
     "/mcp": {
@@ -3139,7 +3832,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Remote MCP JSON-RPC 2.0 server with 5 multi-currency and multi-language tools (Bearer sc_live_* required for tool calls)"
+        "summary": "Remote MCP JSON-RPC 2.0 server with 16 multi-currency/multi-language tools, 8 resources, 2 URI templates, and 6 prompts (Bearer sc_live_* required for tools/call, protected resources/read, and prompts/get)"
       }
     }
   },
@@ -3150,5 +3843,38 @@
     {
       "url": "http://127.0.0.1:8787"
     }
-  ]
+  ],
+  "x-stackcaliper-live": {
+    "active_guard_rules": 1955,
+    "configured_feed_count": 714,
+    "diff_count": 1955,
+    "last_polled_at": "2026-12-17T12:00:00Z",
+    "poll_generation": 0,
+    "record_count": 2176,
+    "refresh_interval_seconds": 900,
+    "snapshot_cycle": "2026-12-17T12:00:00Z",
+    "supported_currencies": [
+      "USD",
+      "CAD",
+      "EUR",
+      "GBP",
+      "AUD",
+      "JPY"
+    ],
+    "supported_languages": [
+      "en",
+      "fr",
+      "es",
+      "de",
+      "pt",
+      "it",
+      "nl",
+      "ja",
+      "ko",
+      "zh",
+      "hi",
+      "ar"
+    ],
+    "version": "1.29.3"
+  }
 }

@@ -22,10 +22,11 @@ urllib3>=2.6.3
 cryptography>=44.0.0
 REQ
 
-"${BIN}" "${WORK_DIR}" --strict --format json > "${WORK_DIR}/report.json"
+GITHUB_OUTPUT="" "${BIN}" "${WORK_DIR}" --strict --format json > "${WORK_DIR}/report.json"
 python3 -I -S - "${WORK_DIR}/report.json" <<'PY'
 import json, sys
-rep = json.load(open(sys.argv[1], encoding="utf-8"))
+with open(sys.argv[1], encoding="utf-8") as fh:
+    rep = json.load(fh)
 assert rep.get("count") == 0, f"Expected 0 findings on clean baseline, got {rep}"
 assert rep.get("risk_score") == 0, f"Expected risk_score 0, got {rep}"
 assert int(rep.get("active_rules_checked", 0)) > 500, f"Expected >500 active rules, got {rep.get('active_rules_checked')}"

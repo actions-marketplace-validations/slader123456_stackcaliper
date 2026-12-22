@@ -23,7 +23,7 @@ jobs:
 
       - name: Run StackCaliper Guard Action
         id: guard
-        uses: slader123456/stackcaliper@113e5ac9104b9416ff293e2309d9279253773d10 # v1
+        uses: slader123456/stackcaliper@0f6cab7b68e9448a5637dee32e3c06c524021637 # v1
         with:
           target-path: "."
           output-format: "sarif"
